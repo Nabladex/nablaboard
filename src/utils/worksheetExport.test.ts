@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as engine from '../engine';
 import {
   CALCULUS_PRESETS,
   OSCILLATOR_PRESETS,
   PROJECTILE_PRESETS,
+  computeIdealProjectileMetrics,
+  evaluateCalculusFunction,
   simulateCalculus,
   simulateOscillator,
   simulateProjectile,
@@ -34,6 +37,10 @@ function assertNoInvalidValues(doc: WorksheetDocument): void {
     expect(q.answer.trim().length).toBeGreaterThan(0);
   }
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('worksheetExport builders', () => {
   it('builds a coherent projectile worksheet for ideal and drag cases', () => {
@@ -92,6 +99,86 @@ describe('worksheetExport builders', () => {
     expect(doc.questions[2].answer).toContain(sim.integral.exactArea.toFixed(3));
     expect(doc.questions[3].answer).toContain(sim.integral.approximateArea.toFixed(3));
     expect(doc.questions[3].answer).toContain(sim.integral.absoluteError.toFixed(3));
+  });
+
+  it('reuses precomputed simulation results for projectile (ideal and drag) without re-running engine simulations', () => {
+    const idealParams = PROJECTILE_PRESETS[0].params;
+    const idealFresh = buildProjectileWorksheet(idealParams, { className: '4A' });
+    const idealSim = simulateProjectile(idealParams);
+
+    const simSpy = vi.spyOn(engine, 'simulateProjectile');
+    const idealMetricsSpy = vi.spyOn(engine, 'computeIdealProjectileMetrics');
+
+    const idealReused = buildProjectileWorksheet(
+      idealParams,
+      { className: '4A' },
+      { simulation: idealSim, idealMetrics: null },
+    );
+
+    expect(simSpy).not.toHaveBeenCalled();
+    expect(idealMetricsSpy).not.toHaveBeenCalled();
+    expect(idealReused).toEqual(idealFresh);
+    expect(generateWorksheetLatex(idealReused)).toBe(generateWorksheetLatex(idealFresh));
+
+    vi.restoreAllMocks();
+
+    const dragParams = PROJECTILE_PRESETS.find((p) => p.params.dragCoeff > 0)!.params;
+    const dragFresh = buildProjectileWorksheet(dragParams, { includeSolutions: true });
+    const dragSim = simulateProjectile(dragParams);
+    const dragIdealMetrics = computeIdealProjectileMetrics({ ...dragParams, dragCoeff: 0 });
+
+    const dragSimSpy = vi.spyOn(engine, 'simulateProjectile');
+    const dragIdealSpy = vi.spyOn(engine, 'computeIdealProjectileMetrics');
+
+    const dragReused = buildProjectileWorksheet(
+      dragParams,
+      { includeSolutions: true },
+      { simulation: dragSim, idealMetrics: dragIdealMetrics },
+    );
+
+    expect(dragSimSpy).not.toHaveBeenCalled();
+    expect(dragIdealSpy).not.toHaveBeenCalled();
+    expect(dragReused).toEqual(dragFresh);
+    expect(generateWorksheetLatex(dragReused)).toBe(generateWorksheetLatex(dragFresh));
+  });
+
+  it('reuses precomputed simulation results for oscillator without re-running simulateOscillator', () => {
+    const params = OSCILLATOR_PRESETS.find((p) => p.id === 'underdamped')!.params;
+    const fresh = buildOscillatorWorksheet(params, { title: 'Test Oscillatore' });
+    const sim = simulateOscillator(params);
+
+    const simSpy = vi.spyOn(engine, 'simulateOscillator');
+
+    const reused = buildOscillatorWorksheet(
+      params,
+      { title: 'Test Oscillatore' },
+      { simulation: sim },
+    );
+
+    expect(simSpy).not.toHaveBeenCalled();
+    expect(reused).toEqual(fresh);
+    expect(generateWorksheetLatex(reused)).toBe(generateWorksheetLatex(fresh));
+  });
+
+  it('reuses precomputed simulation results for calculus without re-running simulateCalculus or evaluateCalculusFunction', () => {
+    const params = CALCULUS_PRESETS[0].params;
+    const fresh = buildCalculusWorksheet(params, { includeSolutions: false });
+    const sim = simulateCalculus(params);
+    const pointEval = evaluateCalculusFunction(params, params.xPoint);
+
+    const simSpy = vi.spyOn(engine, 'simulateCalculus');
+    const evalSpy = vi.spyOn(engine, 'evaluateCalculusFunction');
+
+    const reused = buildCalculusWorksheet(
+      params,
+      { includeSolutions: false },
+      { simulation: sim, pointEval },
+    );
+
+    expect(simSpy).not.toHaveBeenCalled();
+    expect(evalSpy).not.toHaveBeenCalled();
+    expect(reused).toEqual(fresh);
+    expect(generateWorksheetLatex(reused)).toBe(generateWorksheetLatex(fresh));
   });
 });
 

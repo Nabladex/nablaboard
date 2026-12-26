@@ -18,7 +18,7 @@ export interface WorksheetExportModalProps {
   onClose: () => void;
   /** Optional static worksheet document (metadata overrides are merged automatically). */
   document?: WorksheetDocument;
-  /** Optional builder callback invoked whenever title, className or includeSolutions changes. */
+  /** Optional builder callback invoked when the modal opens (metadata overrides are merged automatically). */
   buildDocument?: (overrides: Partial<WorksheetMetadata>) => WorksheetDocument;
 }
 
@@ -45,42 +45,37 @@ export function WorksheetExportModal({
     };
   }, []);
 
-  const activeDocument = useMemo<WorksheetDocument | null>(() => {
+  const baseDocument = useMemo<WorksheetDocument | null>(() => {
     if (!isOpen) {
       return null;
     }
 
-    const overrides: Partial<WorksheetMetadata> = {
-      includeSolutions,
-      ...(titleOverride.trim().length > 0 ? { title: titleOverride.trim() } : {}),
-      ...(classNameOverride.trim().length > 0
-        ? { className: classNameOverride.trim() }
-        : {}),
-    };
-
     if (buildDocument) {
-      return buildDocument(overrides);
+      return buildDocument({});
     }
 
-    if (staticDocument) {
-      return {
-        ...staticDocument,
-        metadata: {
-          ...staticDocument.metadata,
-          ...overrides,
-        },
-      };
+    return staticDocument ?? null;
+  }, [isOpen, buildDocument, staticDocument]);
+
+  const activeDocument = useMemo<WorksheetDocument | null>(() => {
+    if (!baseDocument) {
+      return null;
     }
 
-    return null;
-  }, [
-    isOpen,
-    buildDocument,
-    staticDocument,
-    titleOverride,
-    classNameOverride,
-    includeSolutions,
-  ]);
+    const trimmedTitle = titleOverride.trim();
+    const trimmedClassName = classNameOverride.trim();
+
+    return {
+      ...baseDocument,
+      metadata: {
+        ...baseDocument.metadata,
+        includeSolutions,
+        title: trimmedTitle.length > 0 ? trimmedTitle : baseDocument.metadata.title,
+        className:
+          trimmedClassName.length > 0 ? trimmedClassName : baseDocument.metadata.className,
+      },
+    };
+  }, [baseDocument, titleOverride, classNameOverride, includeSolutions]);
 
   const latexSource = useMemo(() => {
     if (!activeDocument) {
@@ -215,11 +210,7 @@ export function WorksheetExportModal({
               type="text"
               value={titleOverride}
               onChange={(event) => setTitleOverride(event.target.value)}
-              placeholder={
-                buildDocument
-                  ? buildDocument({ includeSolutions }).metadata.title
-                  : (staticDocument?.metadata.title ?? 'Titolo scheda')
-              }
+              placeholder={baseDocument?.metadata.title ?? 'Titolo scheda'}
               className="rounded-lg border px-2.5 py-1.5 text-xs"
               style={{
                 backgroundColor: 'var(--nb-surface)',

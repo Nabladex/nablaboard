@@ -12,9 +12,14 @@ import {
   simulateOscillator,
   simulateProjectile,
   type CalculusParams,
+  type CalculusSimulationResult,
   type DampingRegime,
+  type FunctionEvaluation,
   type OscillatorParams,
+  type OscillatorSimulationResult,
+  type ProjectileMetrics,
   type ProjectileParams,
+  type ProjectileSimulationResult,
   type RiemannMethod,
 } from '../engine';
 import { BRAND } from '../config/brand';
@@ -114,18 +119,33 @@ function buildMetadata(
   };
 }
 
+export interface ProjectileWorksheetPrecomputed {
+  simulation?: ProjectileSimulationResult;
+  idealMetrics?: ProjectileMetrics | null;
+}
+
+export interface OscillatorWorksheetPrecomputed {
+  simulation?: OscillatorSimulationResult;
+}
+
+export interface CalculusWorksheetPrecomputed {
+  simulation?: CalculusSimulationResult;
+  pointEval?: FunctionEvaluation;
+}
+
 /**
  * Builds a structured worksheet for the Projectile Motion simulation.
  */
 export function buildProjectileWorksheet(
   params: ProjectileParams,
   overrides?: Partial<WorksheetMetadata>,
+  precomputed?: ProjectileWorksheetPrecomputed,
 ): WorksheetDocument {
-  const simulation = simulateProjectile(params);
+  const simulation = precomputed?.simulation ?? simulateProjectile(params);
   const { metrics } = simulation;
   const hasDrag = params.dragCoeff > 0;
   const ideal = hasDrag
-    ? computeIdealProjectileMetrics({ ...params, dragCoeff: 0 })
+    ? (precomputed?.idealMetrics ?? computeIdealProjectileMetrics({ ...params, dragCoeff: 0 }))
     : null;
 
   const angleRad = degToRad(params.angleDeg);
@@ -243,8 +263,9 @@ export function buildProjectileWorksheet(
 export function buildOscillatorWorksheet(
   params: OscillatorParams,
   overrides?: Partial<WorksheetMetadata>,
+  precomputed?: OscillatorWorksheetPrecomputed,
 ): WorksheetDocument {
-  const simulation = simulateOscillator(params);
+  const simulation = precomputed?.simulation ?? simulateOscillator(params);
   const { metrics, samples } = simulation;
   const lastSample = samples[samples.length - 1];
   const dissipatedEnergy = lastSample
@@ -341,9 +362,10 @@ function getConcavityDescription(secondDerivative: number): string {
 export function buildCalculusWorksheet(
   params: CalculusParams,
   overrides?: Partial<WorksheetMetadata>,
+  precomputed?: CalculusWorksheetPrecomputed,
 ): WorksheetDocument {
-  const simulation = simulateCalculus(params);
-  const pointEval = evaluateCalculusFunction(params, params.xPoint);
+  const simulation = precomputed?.simulation ?? simulateCalculus(params);
+  const pointEval = precomputed?.pointEval ?? evaluateCalculusFunction(params, params.xPoint);
   const { tangent, integral, functionLatex, derivativeLatex } = simulation;
   const methodLabel = RIEMANN_METHOD_LABELS[params.riemannMethod];
   const concavity = getConcavityDescription(pointEval.secondDerivative);

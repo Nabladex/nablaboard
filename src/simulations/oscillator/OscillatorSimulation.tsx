@@ -135,13 +135,14 @@ export function OscillatorSimulation() {
   const [resetVersion, setResetVersion] = useState(0);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  const buildWorksheet = useCallback(
-    (overrides: Partial<WorksheetMetadata>) => buildOscillatorWorksheet(params, overrides),
-    [params],
-  );
-
   const simulation = useMemo(() => simulateOscillator(params), [params]);
   const duration = params.duration;
+
+  const buildWorksheet = useCallback(
+    (overrides: Partial<WorksheetMetadata>) =>
+      buildOscillatorWorksheet(params, overrides, { simulation }),
+    [params, simulation],
+  );
 
   const handleParamChange = useCallback((id: OscillatorParamKey, nextValue: number) => {
     setActivePresetId(null);

@@ -134,17 +134,18 @@ export function ProjectileSimulation() {
   const [resetVersion, setResetVersion] = useState(0);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  const buildWorksheet = useCallback(
-    (overrides: Partial<WorksheetMetadata>) => buildProjectileWorksheet(params, overrides),
-    [params],
-  );
-
   const simulation = useMemo(() => simulateProjectile(params), [params]);
   const hasDrag = params.dragCoeff > 0;
 
   const idealMetrics = useMemo(
     () => (hasDrag ? computeIdealProjectileMetrics({ ...params, dragCoeff: 0 }) : null),
     [params, hasDrag],
+  );
+
+  const buildWorksheet = useCallback(
+    (overrides: Partial<WorksheetMetadata>) =>
+      buildProjectileWorksheet(params, overrides, { simulation, idealMetrics }),
+    [params, simulation, idealMetrics],
   );
 
   const idealSamples = useMemo(
