@@ -26,12 +26,11 @@ export const SIMULATIONS: readonly SimulationMeta[] = [
   {
     id: 'harmonic-oscillator',
     title: 'Oscillatore Armonico',
-    shortDescription: 'Moto periodico massa-molla con smorzamento e forza forzante.',
+    shortDescription: 'Moto massa-molla con smorzamento viscoso, ritratto di fase e bilancio energetico.',
     category: 'Oscillazioni',
-    status: 'coming-soon',
-    badge: 'In arrivo',
-    formulaLabel: 'Legge oraria ideale',
-    formulaLatex: 'x(t) = A \\cos(\\omega t + \\varphi)',
+    status: 'active',
+    formulaLabel: 'Equazione differenziale del moto',
+    formulaLatex: 'm\\ddot{x} + c\\dot{x} + kx = 0',
   },
   {
     id: 'calculus',

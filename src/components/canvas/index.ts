@@ -1,4 +1,11 @@
 export { CanvasStagePlaceholder } from './CanvasStagePlaceholder';
+export { EnergyBarPanel, type EnergyBarPanelProps } from './EnergyBarPanel';
+export {
+  OscillatorCanvas,
+  interpolateOscillatorSample,
+  type OscillatorCanvasProps,
+  type OscillatorViewMode,
+} from './OscillatorCanvas';
 export { ProjectileCanvas, type ProjectileCanvasProps } from './ProjectileCanvas';
 export {
   DEFAULT_VIEWPORT_MARGINS,
