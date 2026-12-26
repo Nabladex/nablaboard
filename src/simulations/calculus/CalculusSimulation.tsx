@@ -358,7 +358,9 @@ export function CalculusSimulation() {
             style={{ color: 'var(--nb-text-muted)' }}
           >
             <Hand className="h-3 w-3" aria-hidden="true" />
-            <span>Trascina il punto sulla curva per muovere la tangente</span>
+            <span>
+              Trascina il punto sulla curva per muovere la tangente (o usa le frecce da tastiera)
+            </span>
           </p>
         </div>
 

@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { CalculusSimulationResult } from '../../engine/calculus';
@@ -274,6 +275,9 @@ export function CalculusCanvas({
     );
   }, [simulation, showDerivative, size.width, size.height]);
 
+  const minBound = Math.min(minXPoint, maxXPoint);
+  const maxBound = Math.max(minXPoint, maxXPoint);
+
   const updateXFromClient = useCallback(
     (clientX: number, clientY: number) => {
       if (!onChangeXPoint || !canvasRef.current) {
@@ -283,10 +287,55 @@ export function CalculusCanvas({
       const px = clientX - rect.left;
       const py = clientY - rect.top;
       const world = canvasToWorld(viewport, px, py);
-      const nextX = clampAndRound(world.x, minXPoint, maxXPoint, xPointStep);
+      const nextX = clampAndRound(world.x, minBound, maxBound, xPointStep);
       onChangeXPoint(nextX);
     },
-    [onChangeXPoint, viewport, minXPoint, maxXPoint, xPointStep],
+    [onChangeXPoint, viewport, minBound, maxBound, xPointStep],
+  );
+
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+      if (!onChangeXPoint || event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+
+      const currentX = simulation.tangent.x0;
+      const smallStep = xPointStep > 0 && Number.isFinite(xPointStep) ? xPointStep : 0.1;
+      const largeStep = Math.max(1, smallStep * 10);
+
+      let rawNextX: number | null = null;
+      switch (event.key) {
+        case 'ArrowLeft':
+        case 'ArrowDown':
+          rawNextX = currentX - smallStep;
+          break;
+        case 'ArrowRight':
+        case 'ArrowUp':
+          rawNextX = currentX + smallStep;
+          break;
+        case 'PageDown':
+          rawNextX = currentX - largeStep;
+          break;
+        case 'PageUp':
+          rawNextX = currentX + largeStep;
+          break;
+        case 'Home':
+          rawNextX = minBound;
+          break;
+        case 'End':
+          rawNextX = maxBound;
+          break;
+        default:
+          return;
+      }
+
+      event.preventDefault();
+      const nextX = clampAndRound(rawNextX, minBound, maxBound, smallStep);
+      if (nextX !== currentX) {
+        onChangeXPoint(nextX);
+      }
+    },
+    [onChangeXPoint, simulation.tangent.x0, xPointStep, minBound, maxBound],
   );
 
   const handlePointerDown = useCallback(
@@ -759,11 +808,21 @@ export function CalculusCanvas({
   }, [simulation, theme, viewport, size.width, size.height, showTangent, showRiemann, showDerivative, isDragging]);
 
   const methodLabel = RIEMANN_METHOD_LABELS[simulation.params.riemannMethod];
+  const isInteractive = Boolean(onChangeXPoint);
+  const currentX = simulation.tangent.x0;
+  const rawValueNow = Number(currentX.toFixed(2));
+  const ariaValueNow = Object.is(rawValueNow, -0) ? 0 : rawValueNow;
+  const x0Text = (Object.is(rawValueNow, -0) ? 0 : currentX).toFixed(2);
+  const slopeText = Number.isFinite(simulation.tangent.slope)
+    ? `, f'(x₀) = ${simulation.tangent.slope.toFixed(2)}`
+    : '';
+  const ariaValueText = `x₀ = ${x0Text}${slopeText}`;
+  const chartSummary = `Grafico interattivo di f(x), retta tangente in x₀ = ${currentX.toFixed(1)} e partizioni di Riemann (${methodLabel})`;
 
   return (
     <div
       ref={containerRef}
-      className={`nb-theme-transition relative h-[340px] w-full overflow-hidden rounded-2xl border sm:h-[380px] lg:h-[410px] ${className}`}
+      className={`nb-theme-transition relative h-[340px] w-full rounded-2xl border sm:h-[380px] lg:h-[410px] ${className}`}
       style={{
         backgroundColor: 'var(--nb-surface)',
         borderColor: 'var(--nb-border)',
@@ -772,14 +831,21 @@ export function CalculusCanvas({
     >
       <canvas
         ref={canvasRef}
-        role="img"
-        aria-label={`Grafico interattivo di f(x), retta tangente in x₀ = ${simulation.tangent.x0.toFixed(1)} e partizioni di Riemann (${methodLabel})`}
+        tabIndex={isInteractive ? 0 : undefined}
+        role={isInteractive ? 'slider' : 'img'}
+        aria-label={isInteractive ? 'Punto di tangenza x₀ sul grafico' : chartSummary}
+        aria-description={isInteractive ? chartSummary : undefined}
+        aria-valuemin={isInteractive ? minBound : undefined}
+        aria-valuemax={isInteractive ? maxBound : undefined}
+        aria-valuenow={isInteractive ? ariaValueNow : undefined}
+        aria-valuetext={isInteractive ? ariaValueText : undefined}
+        onKeyDown={isInteractive ? handleKeyDown : undefined}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        className={`block h-full w-full touch-none ${
-          onChangeXPoint ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+        className={`block h-full w-full rounded-[15px] touch-none ${
+          isInteractive ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
         }`}
       />
     </div>
