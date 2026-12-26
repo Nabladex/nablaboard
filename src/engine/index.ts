@@ -39,4 +39,4 @@ export function parabolicRange(
 export * from './types';
 export * from './integrators';
 export * from './projectile';
-
+export * from './oscillator';
