@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   BarChart3,
+  FileText,
   FunctionSquare,
   Hand,
   LineChart,
@@ -23,7 +24,12 @@ import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
 import { CalculusCanvas } from '../../components/canvas';
 import { MathFormula } from '../../components/common/MathFormula';
+import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
+import {
+  buildCalculusWorksheet,
+  type WorksheetMetadata,
+} from '../../utils/worksheetExport';
 
 type NumericCalculusParamKey =
   | 'a'
@@ -154,6 +160,12 @@ export function CalculusSimulation() {
   const [showTangent, setShowTangent] = useState(true);
   const [showRiemann, setShowRiemann] = useState(true);
   const [showDerivative, setShowDerivative] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+
+  const buildWorksheet = useCallback(
+    (overrides: Partial<WorksheetMetadata>) => buildCalculusWorksheet(params, overrides),
+    [params],
+  );
 
   const simulation = useMemo(() => simulateCalculus(params), [params]);
   const pointEval = useMemo(
@@ -233,41 +245,57 @@ export function CalculusSimulation() {
               <h1 className="text-lg font-bold tracking-tight md:text-xl">{meta.title}</h1>
             </div>
 
-            {/* Function family selector */}
-            <div
-              className="nb-theme-transition inline-flex flex-wrap items-center rounded-full border p-0.5"
-              style={{
-                backgroundColor: 'var(--nb-surface)',
-                borderColor: 'var(--nb-border)',
-              }}
-              role="group"
-              aria-label="Famiglia di funzioni"
-            >
-              {FUNCTION_ORDER.map((id) => {
-                const isActive = params.functionId === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={isActive}
-                    title={CALCULUS_FUNCTION_LABELS[id].description}
-                    onClick={() => handleSelectFunction(id)}
-                    className="nb-theme-transition cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium"
-                    style={
-                      isActive
-                        ? {
-                            backgroundColor: 'var(--nb-accent)',
-                            color: 'var(--nb-surface)',
-                          }
-                        : {
-                            color: 'var(--nb-text-muted)',
-                          }
-                    }
-                  >
-                    {FUNCTION_SHORT_LABELS[id]}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Function family selector */}
+              <div
+                className="nb-theme-transition inline-flex flex-wrap items-center rounded-full border p-0.5"
+                style={{
+                  backgroundColor: 'var(--nb-surface)',
+                  borderColor: 'var(--nb-border)',
+                }}
+                role="group"
+                aria-label="Famiglia di funzioni"
+              >
+                {FUNCTION_ORDER.map((id) => {
+                  const isActive = params.functionId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={isActive}
+                      title={CALCULUS_FUNCTION_LABELS[id].description}
+                      onClick={() => handleSelectFunction(id)}
+                      className="nb-theme-transition cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium"
+                      style={
+                        isActive
+                          ? {
+                              backgroundColor: 'var(--nb-accent)',
+                              color: 'var(--nb-surface)',
+                            }
+                          : {
+                              color: 'var(--nb-text-muted)',
+                            }
+                      }
+                    >
+                      {FUNCTION_SHORT_LABELS[id]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsExportOpen(true)}
+                className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--nb-surface)',
+                  borderColor: 'var(--nb-accent)',
+                  color: 'var(--nb-accent)',
+                }}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Esporta Scheda</span>
+              </button>
             </div>
           </div>
 
@@ -626,6 +654,12 @@ export function CalculusSimulation() {
           </div>
         </aside>
       ) : null}
+
+      <WorksheetExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        buildDocument={buildWorksheet}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Compass,
+  FileText,
   LineChart,
   Orbit,
   SlidersHorizontal,
@@ -25,8 +26,13 @@ import {
   type OscillatorViewMode,
 } from '../../components/canvas';
 import { MathFormula } from '../../components/common/MathFormula';
+import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import { PlaybackBar, type PlaybackRate } from '../../components/controls/PlaybackBar';
+import {
+  buildOscillatorWorksheet,
+  type WorksheetMetadata,
+} from '../../utils/worksheetExport';
 
 type OscillatorParamKey = keyof OscillatorParams;
 
@@ -134,8 +140,14 @@ export function OscillatorSimulation() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
+  const [isExportOpen, setIsExportOpen] = useState(false);
 
   const lastFrameRef = useRef<number | null>(null);
+
+  const buildWorksheet = useCallback(
+    (overrides: Partial<WorksheetMetadata>) => buildOscillatorWorksheet(params, overrides),
+    [params],
+  );
 
   const simulation = useMemo(() => simulateOscillator(params), [params]);
   const duration = params.duration;
@@ -332,6 +344,20 @@ export function OscillatorSimulation() {
                 />
                 <span>RK4 · {simulation.samples.length} campioni</span>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setIsExportOpen(true)}
+                className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--nb-surface)',
+                  borderColor: 'var(--nb-accent)',
+                  color: 'var(--nb-accent)',
+                }}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Esporta Scheda</span>
+              </button>
             </div>
           </div>
 
@@ -609,6 +635,12 @@ export function OscillatorSimulation() {
           </div>
         </aside>
       ) : null}
+
+      <WorksheetExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        buildDocument={buildWorksheet}
+      />
     </div>
   );
 }

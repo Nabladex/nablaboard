@@ -3,6 +3,7 @@ import {
   Activity,
   Compass,
   Eye,
+  FileText,
   Flag,
   SlidersHorizontal,
   Sparkles,
@@ -19,8 +20,13 @@ import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
 import { ProjectileCanvas } from '../../components/canvas/ProjectileCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
+import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import { PlaybackBar, type PlaybackRate } from '../../components/controls/PlaybackBar';
+import {
+  buildProjectileWorksheet,
+  type WorksheetMetadata,
+} from '../../utils/worksheetExport';
 
 type ProjectileParamKey = keyof ProjectileParams;
 
@@ -129,8 +135,14 @@ export function ProjectileSimulation() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
+  const [isExportOpen, setIsExportOpen] = useState(false);
 
   const lastFrameRef = useRef<number | null>(null);
+
+  const buildWorksheet = useCallback(
+    (overrides: Partial<WorksheetMetadata>) => buildProjectileWorksheet(params, overrides),
+    [params],
+  );
 
   const simulation = useMemo(() => simulateProjectile(params), [params]);
   const hasDrag = params.dragCoeff > 0;
@@ -261,20 +273,36 @@ export function ProjectileSimulation() {
               <h1 className="text-lg font-bold tracking-tight md:text-xl">{meta.title}</h1>
             </div>
 
-            <div
-              className="hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] sm:inline-flex"
-              style={{
-                backgroundColor: 'var(--nb-surface)',
-                borderColor: 'var(--nb-border)',
-                color: 'var(--nb-text-muted)',
-              }}
-            >
-              <Compass
-                className="h-3 w-3"
-                style={{ color: 'var(--nb-accent)' }}
-                aria-hidden="true"
-              />
-              <span>RK4 · {simulation.samples.length} campioni</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] sm:inline-flex"
+                style={{
+                  backgroundColor: 'var(--nb-surface)',
+                  borderColor: 'var(--nb-border)',
+                  color: 'var(--nb-text-muted)',
+                }}
+              >
+                <Compass
+                  className="h-3 w-3"
+                  style={{ color: 'var(--nb-accent)' }}
+                  aria-hidden="true"
+                />
+                <span>RK4 · {simulation.samples.length} campioni</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsExportOpen(true)}
+                className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--nb-surface)',
+                  borderColor: 'var(--nb-accent)',
+                  color: 'var(--nb-accent)',
+                }}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Esporta Scheda</span>
+              </button>
             </div>
           </div>
 
@@ -535,6 +563,12 @@ export function ProjectileSimulation() {
           </div>
         </aside>
       ) : null}
+
+      <WorksheetExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        buildDocument={buildWorksheet}
+      />
     </div>
   );
 }

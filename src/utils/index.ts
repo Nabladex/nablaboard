@@ -13,3 +13,6 @@ export interface ExportPayload {
 export function exportFormulaAsLatex(formula: string): string {
   return `\\[\n${formula}\n\\]`;
 }
+
+export * from './worksheetExport';
+
