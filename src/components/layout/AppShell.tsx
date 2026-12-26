@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Grid3X3, Minimize2, Presentation } from 'lucide-react';
+import { CalculusSimulation } from '../../simulations/calculus/CalculusSimulation';
 import { OscillatorSimulation } from '../../simulations/oscillator/OscillatorSimulation';
 import { ProjectileSimulation } from '../../simulations/projectile/ProjectileSimulation';
 import { applyThemeToDocument, useAppStore } from '../../store/useAppStore';
@@ -52,6 +53,8 @@ export function AppShell() {
             <ProjectileSimulation />
           ) : activeSimulation === 'harmonic-oscillator' ? (
             <OscillatorSimulation />
+          ) : activeSimulation === 'calculus' ? (
+            <CalculusSimulation />
           ) : (
             <>
               <CanvasStagePlaceholder />

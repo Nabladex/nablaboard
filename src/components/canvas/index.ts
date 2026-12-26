@@ -1,3 +1,4 @@
+export { CalculusCanvas, type CalculusCanvasProps } from './CalculusCanvas';
 export { CanvasStagePlaceholder } from './CanvasStagePlaceholder';
 export { EnergyBarPanel, type EnergyBarPanelProps } from './EnergyBarPanel';
 export {
