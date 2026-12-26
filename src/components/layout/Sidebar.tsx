@@ -1,4 +1,4 @@
-import { Activity, Sigma, Waves } from 'lucide-react';
+import { Activity, ExternalLink, Sigma, Waves } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { SIMULATIONS, type SimulationId } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
@@ -22,6 +22,18 @@ export function Sidebar() {
   if (!isSidebarOpen) {
     return null;
   }
+
+  const resourceLinks = [
+    BRAND.links.lessonsUrl
+      ? { label: 'Lezioni private', href: BRAND.links.lessonsUrl }
+      : null,
+    BRAND.links.worksheetsPackUrl
+      ? { label: 'Pacchetti verifiche', href: BRAND.links.worksheetsPackUrl }
+      : null,
+    BRAND.links.portfolioUrl
+      ? { label: 'Portfolio', href: BRAND.links.portfolioUrl }
+      : null,
+  ].filter((item): item is { label: string; href: string } => item !== null);
 
   return (
     <aside
@@ -99,18 +111,63 @@ export function Sidebar() {
         </nav>
       </div>
 
-      <footer
-        className="flex items-center justify-between border-t px-4 py-3 text-[11px]"
+      <div
+        className="border-t"
         style={{
           borderColor: 'var(--nb-border)',
-          color: 'var(--nb-text-muted)',
         }}
       >
-        <span className="font-medium tracking-wide">{BRAND.signature}</span>
-        <span className="font-mono text-[10px] opacity-80">
-          {BRAND.symbol} v{BRAND.version}
-        </span>
-      </footer>
+        {resourceLinks.length > 0 ? (
+          <div
+            className="flex flex-col gap-1 border-b px-3 py-2.5"
+            style={{ borderColor: 'var(--nb-border)' }}
+          >
+            <p
+              className="px-1 text-[10px] font-semibold tracking-widest uppercase"
+              style={{ color: 'var(--nb-text-muted)' }}
+            >
+              Risorse
+            </p>
+            {resourceLinks.map((item) => (
+              <a
+                key={item.label}
+                href={item.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="nb-theme-transition flex items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-medium hover:opacity-80"
+                style={{ color: 'var(--nb-text-muted)' }}
+              >
+                <span>{item.label}</span>
+                <ExternalLink className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+              </a>
+            ))}
+          </div>
+        ) : null}
+
+        <footer
+          className="flex items-center justify-between px-4 py-3 text-[11px]"
+          style={{
+            color: 'var(--nb-text-muted)',
+          }}
+        >
+          {BRAND.links.repositoryUrl ? (
+            <a
+              href={BRAND.links.repositoryUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="nb-theme-transition inline-flex items-center gap-1 font-medium tracking-wide hover:opacity-80"
+            >
+              <span>{BRAND.signature}</span>
+              <ExternalLink className="h-2.5 w-2.5 opacity-60" aria-hidden="true" />
+            </a>
+          ) : (
+            <span className="font-medium tracking-wide">{BRAND.signature}</span>
+          )}
+          <span className="font-mono text-[10px] opacity-80">
+            {BRAND.symbol} v{BRAND.version}
+          </span>
+        </footer>
+      </div>
     </aside>
   );
 }

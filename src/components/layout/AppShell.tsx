@@ -1,13 +1,55 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Grid3X3, Minimize2, Presentation } from 'lucide-react';
-import { CalculusSimulation } from '../../simulations/calculus/CalculusSimulation';
-import { OscillatorSimulation } from '../../simulations/oscillator/OscillatorSimulation';
-import { ProjectileSimulation } from '../../simulations/projectile/ProjectileSimulation';
 import { applyThemeToDocument, useAppStore } from '../../store/useAppStore';
 import { CanvasStagePlaceholder } from '../canvas';
 import { ControlsPanelPlaceholder } from '../controls';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
+
+const ProjectileSimulation = lazy(() =>
+  import('../../simulations/projectile/ProjectileSimulation').then((module) => ({
+    default: module.ProjectileSimulation,
+  })),
+);
+
+const OscillatorSimulation = lazy(() =>
+  import('../../simulations/oscillator/OscillatorSimulation').then((module) => ({
+    default: module.OscillatorSimulation,
+  })),
+);
+
+const CalculusSimulation = lazy(() =>
+  import('../../simulations/calculus/CalculusSimulation').then((module) => ({
+    default: module.CalculusSimulation,
+  })),
+);
+
+function SimulationFallback() {
+  return (
+    <div
+      className="bg-board-surface flex min-h-0 flex-1 items-center justify-center p-6"
+      role="status"
+      aria-live="polite"
+    >
+      <div
+        className="nb-theme-transition flex items-center gap-3 rounded-xl border px-4 py-3 text-xs font-medium"
+        style={{
+          backgroundColor: 'var(--nb-surface)',
+          borderColor: 'var(--nb-border)',
+          color: 'var(--nb-text-muted)',
+          boxShadow: 'var(--nb-shadow)',
+        }}
+      >
+        <span
+          className="h-2 w-2 animate-pulse rounded-full"
+          style={{ backgroundColor: 'var(--nb-accent)' }}
+          aria-hidden="true"
+        />
+        <span>Caricamento simulazione…</span>
+      </div>
+    </div>
+  );
+}
 
 export function AppShell() {
   const theme = useAppStore((state) => state.theme);
@@ -49,18 +91,20 @@ export function AppShell() {
         {!isFullscreen ? <Sidebar /> : null}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
-          {activeSimulation === 'projectile-motion' ? (
-            <ProjectileSimulation />
-          ) : activeSimulation === 'harmonic-oscillator' ? (
-            <OscillatorSimulation />
-          ) : activeSimulation === 'calculus' ? (
-            <CalculusSimulation />
-          ) : (
-            <>
-              <CanvasStagePlaceholder />
-              {!isFullscreen ? <ControlsPanelPlaceholder /> : null}
-            </>
-          )}
+          <Suspense fallback={<SimulationFallback />}>
+            {activeSimulation === 'projectile-motion' ? (
+              <ProjectileSimulation />
+            ) : activeSimulation === 'harmonic-oscillator' ? (
+              <OscillatorSimulation />
+            ) : activeSimulation === 'calculus' ? (
+              <CalculusSimulation />
+            ) : (
+              <>
+                <CanvasStagePlaceholder />
+                {!isFullscreen ? <ControlsPanelPlaceholder /> : null}
+              </>
+            )}
+          </Suspense>
         </main>
 
         {isFullscreen ? (
