@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="it" data-theme="paper">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var stored = localStorage.getItem('nablaboard-theme');
+        if (stored === 'paper' || stored === 'chalkboard') {
+          document.documentElement.setAttribute('data-theme', stored);
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) {
+            meta.setAttribute('content', stored === 'chalkboard' ? 'dark' : 'light');
+          }
+        }
+      } catch (_err) {
+        // Ignore storage errors (e.g., restricted browsing context).
+      }
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>NablaBoard — Fisica e Matematica Interattiva</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,1 @@
+export { CanvasStagePlaceholder } from './CanvasStagePlaceholder';

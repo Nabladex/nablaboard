@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --nb-bg: #f6f8fa;
+  --nb-surface: #ffffff;
+  --nb-surface-muted: #eef2f6;
+  --nb-border: #d4dce4;
+  --nb-border-strong: #b8c4d0;
+  --nb-text: #1e252b;
+  --nb-text-muted: #52606d;
+  --nb-accent: #1d4ed8;
+  --nb-accent-soft: rgba(29, 78, 216, 0.1);
+  --nb-accent-secondary: #e05246;
+  --nb-accent-secondary-soft: rgba(224, 82, 70, 0.12);
+  --nb-badge-bg: #e8edf2;
+  --nb-badge-text: #465461;
+  --nb-grid-minor: rgba(29, 78, 216, 0.055);
+  --nb-grid-major: rgba(29, 78, 216, 0.12);
+  --nb-shadow: 0 10px 30px rgba(30, 37, 43, 0.07);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+[data-theme="paper"] {
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+[data-theme="chalkboard"] {
+  color-scheme: dark;
+}
+
+[data-theme="paper"] {
+  --nb-bg: #f6f8fa;
+  --nb-surface: #ffffff;
+  --nb-surface-muted: #eef2f6;
+  --nb-border: #d4dce4;
+  --nb-border-strong: #b8c4d0;
+  --nb-text: #1e252b;
+  --nb-text-muted: #52606d;
+  --nb-accent: #1d4ed8;
+  --nb-accent-soft: rgba(29, 78, 216, 0.1);
+  --nb-accent-secondary: #e05246;
+  --nb-accent-secondary-soft: rgba(224, 82, 70, 0.12);
+  --nb-badge-bg: #e8edf2;
+  --nb-badge-text: #465461;
+  --nb-grid-minor: rgba(29, 78, 216, 0.055);
+  --nb-grid-major: rgba(29, 78, 216, 0.12);
+  --nb-shadow: 0 10px 30px rgba(30, 37, 43, 0.07);
+}
+
+[data-theme="chalkboard"] {
+  --nb-bg: #161e1c;
+  --nb-surface: #1d2724;
+  --nb-surface-muted: #222f2b;
+  --nb-border: #2e3d38;
+  --nb-border-strong: #3f524c;
+  --nb-text: #f0ede4;
+  --nb-text-muted: #a6b0aa;
+  --nb-accent: #f2d16b;
+  --nb-accent-soft: rgba(242, 209, 107, 0.14);
+  --nb-accent-secondary: #7dd3d8;
+  --nb-accent-secondary-soft: rgba(125, 211, 216, 0.14);
+  --nb-badge-bg: #273531;
+  --nb-badge-text: #c2cbc6;
+  --nb-grid-minor: rgba(240, 237, 228, 0.045);
+  --nb-grid-major: rgba(240, 237, 228, 0.09);
+  --nb-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--nb-bg);
+  color: var(--nb-text);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.bg-board-surface {
+  background-color: var(--nb-bg);
+  background-image:
+    linear-gradient(to right, var(--nb-grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--nb-grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--nb-grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--nb-grid-minor) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 16px 16px, 16px 16px;
+  background-position: -1px -1px;
+}
+
+.nb-theme-transition {
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+/* Keep KaTeX crisp across both paper and chalkboard themes */
+.katex {
+  font-size: 1.08em;
+  color: inherit;
+}
+
+.katex-display {
+  margin: 0.45em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}

@@ -1,0 +1,1 @@
+export { ControlsPanelPlaceholder } from './ControlsPanelPlaceholder';
