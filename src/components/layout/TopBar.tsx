@@ -84,7 +84,7 @@ export function TopBar({ menuButtonRef }: TopBarProps) {
           type="button"
           onClick={toggleTheme}
           aria-pressed={isChalkboard}
-          aria-label={
+          title={
             isChalkboard
               ? 'Passa al tema Carta Millimetrata'
               : 'Passa al tema Lavagna'
@@ -98,24 +98,19 @@ export function TopBar({ menuButtonRef }: TopBarProps) {
           }}
         >
           {isChalkboard ? (
-            <>
-              <Presentation
-                className="h-3.5 w-3.5"
-                style={{ color: 'var(--nb-accent)' }}
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">Lavagna</span>
-            </>
+            <Presentation
+              className="h-3.5 w-3.5"
+              style={{ color: 'var(--nb-accent)' }}
+              aria-hidden="true"
+            />
           ) : (
-            <>
-              <Grid3X3
-                className="h-3.5 w-3.5"
-                style={{ color: 'var(--nb-accent)' }}
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">Carta Millimetrata</span>
-            </>
+            <Grid3X3
+              className="h-3.5 w-3.5"
+              style={{ color: 'var(--nb-accent)' }}
+              aria-hidden="true"
+            />
           )}
+          <span className="sr-only sm:not-sr-only">Lavagna</span>
         </button>
 
         <button

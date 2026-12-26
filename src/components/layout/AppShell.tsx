@@ -131,7 +131,7 @@ export function AppShell() {
               type="button"
               onClick={toggleTheme}
               aria-pressed={isChalkboard}
-              aria-label={
+              title={
                 isChalkboard
                   ? 'Passa al tema Carta Millimetrata'
                   : 'Passa al tema Lavagna'
@@ -155,9 +155,7 @@ export function AppShell() {
                   aria-hidden="true"
                 />
               )}
-              <span className="hidden sm:inline">
-                {isChalkboard ? 'Lavagna' : 'Carta'}
-              </span>
+              <span className="sr-only sm:not-sr-only">Lavagna</span>
             </button>
 
             <button
