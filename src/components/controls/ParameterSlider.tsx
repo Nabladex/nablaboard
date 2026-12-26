@@ -116,7 +116,7 @@ export function ParameterSlider({
         backgroundColor: 'var(--nb-surface-muted)',
       }}
     >
-      <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+      <div className="mb-2 flex items-start justify-between gap-2 text-xs">
         <label
           htmlFor={inputId}
           className="flex min-w-0 items-center gap-1.5 font-medium"
@@ -124,7 +124,7 @@ export function ParameterSlider({
           <span className="shrink-0" style={{ color: 'var(--nb-text)' }}>
             <MathFormula formula={symbolLatex} />
           </span>
-          <span className="truncate" style={{ color: 'var(--nb-text-muted)' }}>
+          <span className="leading-tight" style={{ color: 'var(--nb-text-muted)' }}>
             {label}
           </span>
         </label>
@@ -143,7 +143,7 @@ export function ParameterSlider({
             onBlur={handleNumberBlur}
             onKeyDown={handleNumberKeyDown}
             aria-label={`${label} (valore numerico)`}
-            className="nb-theme-transition w-18 rounded border px-1.5 py-0.5 text-right font-mono text-[11px] font-semibold focus:outline-none"
+            className="nb-theme-transition w-16 rounded border px-1.5 py-0.5 text-right font-mono text-[11px] font-semibold focus:outline-none"
             style={{
               backgroundColor: 'var(--nb-surface)',
               borderColor: 'var(--nb-border-strong)',

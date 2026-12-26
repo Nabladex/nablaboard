@@ -18,6 +18,7 @@ export function Sidebar() {
   const isSidebarOpen = useAppStore((state) => state.isSidebarOpen);
   const activeSimulation = useAppStore((state) => state.activeSimulation);
   const setActiveSimulation = useAppStore((state) => state.setActiveSimulation);
+  const setSidebarOpen = useAppStore((state) => state.setSidebarOpen);
 
   if (!isSidebarOpen) {
     return null;
@@ -36,14 +37,20 @@ export function Sidebar() {
   ].filter((item): item is { label: string; href: string } => item !== null);
 
   return (
-    <aside
-      aria-label="Moduli di simulazione"
-      className="nb-theme-transition flex w-64 shrink-0 flex-col justify-between border-r"
-      style={{
-        backgroundColor: 'var(--nb-surface)',
-        borderColor: 'var(--nb-border)',
-      }}
-    >
+    <>
+      <div
+        className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+        onClick={() => setSidebarOpen(false)}
+        aria-hidden="true"
+      />
+      <aside
+        aria-label="Moduli di simulazione"
+        className="nb-theme-transition absolute inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col justify-between border-r shadow-xl lg:static lg:z-auto lg:shadow-none"
+        style={{
+          backgroundColor: 'var(--nb-surface)',
+          borderColor: 'var(--nb-border)',
+        }}
+      >
       <div className="p-3">
         <p
           className="mb-2 px-2 text-[10px] font-semibold tracking-widest uppercase"
@@ -66,6 +73,9 @@ export function Sidebar() {
                 onClick={() => {
                   if (!isComingSoon) {
                     setActiveSimulation(sim.id);
+                    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                      setSidebarOpen(false);
+                    }
                   }
                 }}
                 aria-current={isActive ? 'page' : undefined}
@@ -169,5 +179,6 @@ export function Sidebar() {
         </footer>
       </div>
     </aside>
+    </>
   );
 }

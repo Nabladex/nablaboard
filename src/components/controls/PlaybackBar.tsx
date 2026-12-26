@@ -44,7 +44,7 @@ export function PlaybackBar({
 
   return (
     <div
-      className={`nb-theme-transition flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2.5 sm:px-4 ${className}`}
+      className={`nb-theme-transition flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3 py-2.5 sm:flex-nowrap sm:px-4 ${className}`}
       style={{
         backgroundColor: 'var(--nb-surface)',
         borderColor: 'var(--nb-border)',
@@ -93,7 +93,7 @@ export function PlaybackBar({
         </button>
       </div>
 
-      <div className="flex min-w-40 flex-1 items-center gap-2.5">
+      <div className="order-last flex w-full items-center gap-2.5 sm:order-none sm:w-auto sm:min-w-44 sm:flex-1">
         <input
           type="range"
           min={0}
@@ -104,14 +104,14 @@ export function PlaybackBar({
           onChange={handleScrub}
           aria-label="Tempo simulazione"
           aria-valuetext={`${safeTime.toFixed(2)} secondi su ${safeDuration.toFixed(2)}`}
-          className="nb-slider flex-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+          className="nb-slider min-w-0 flex-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             accentColor: 'var(--nb-accent)',
             background: `linear-gradient(to right, var(--nb-accent) 0%, var(--nb-accent) ${progressPercent}%, var(--nb-border) ${progressPercent}%, var(--nb-border) 100%)`,
           }}
         />
         <span
-          className="min-w-22 shrink-0 text-right font-mono text-[11px]"
+          className="shrink-0 whitespace-nowrap text-right font-mono text-[11px]"
           style={{ color: 'var(--nb-text-muted)' }}
           data-testid="playback-time"
         >

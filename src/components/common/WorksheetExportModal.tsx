@@ -206,9 +206,14 @@ export function WorksheetExportModal({
             borderColor: 'var(--nb-border)',
           }}
         >
-          <label className="flex flex-col gap-1 text-xs font-medium">
+          <label
+            htmlFor="worksheet-title-input"
+            className="flex flex-col gap-1 text-xs font-medium"
+          >
             <span style={{ color: 'var(--nb-text-muted)' }}>Titolo scheda</span>
             <input
+              id="worksheet-title-input"
+              name="worksheetTitle"
               type="text"
               value={titleOverride}
               onChange={(event) => setTitleOverride(event.target.value)}
@@ -226,9 +231,14 @@ export function WorksheetExportModal({
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-xs font-medium">
+          <label
+            htmlFor="worksheet-class-input"
+            className="flex flex-col gap-1 text-xs font-medium"
+          >
             <span style={{ color: 'var(--nb-text-muted)' }}>Classe / Sezione</span>
             <input
+              id="worksheet-class-input"
+              name="worksheetClass"
               type="text"
               value={classNameOverride}
               onChange={(event) => setClassNameOverride(event.target.value)}

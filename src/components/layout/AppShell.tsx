@@ -57,6 +57,13 @@ export function AppShell() {
   const activeSimulation = useAppStore((state) => state.activeSimulation);
   const isFullscreen = useAppStore((state) => state.isFullscreen);
   const setFullscreen = useAppStore((state) => state.setFullscreen);
+  const setSidebarOpen = useAppStore((state) => state.setSidebarOpen);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
+  }, [setSidebarOpen]);
 
   useEffect(() => {
     applyThemeToDocument(theme);

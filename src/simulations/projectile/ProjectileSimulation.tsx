@@ -250,15 +250,19 @@ export function ProjectileSimulation() {
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* Main stage: Presets + Canvas + Playback + Live Metrics */}
       <section
         aria-label="Area simulazione moto parabolico"
-        className="bg-board-surface flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4 md:p-5"
+        className="bg-board-surface flex shrink-0 min-w-0 flex-col gap-3 p-4 md:p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
       >
         {/* Header & Presets */}
         <div className="flex flex-col gap-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 ${
+              isFullscreen ? 'pr-32 sm:pr-48' : ''
+            }`}
+          >
             <div className="flex items-center gap-2">
               <span
                 className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wider uppercase"
