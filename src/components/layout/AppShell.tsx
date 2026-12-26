@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Grid3X3, Minimize2, Presentation } from 'lucide-react';
+import { ProjectileSimulation } from '../../simulations/projectile/ProjectileSimulation';
 import { applyThemeToDocument, useAppStore } from '../../store/useAppStore';
 import { CanvasStagePlaceholder } from '../canvas';
 import { ControlsPanelPlaceholder } from '../controls';
@@ -9,6 +10,7 @@ import { TopBar } from './TopBar';
 export function AppShell() {
   const theme = useAppStore((state) => state.theme);
   const toggleTheme = useAppStore((state) => state.toggleTheme);
+  const activeSimulation = useAppStore((state) => state.activeSimulation);
   const isFullscreen = useAppStore((state) => state.isFullscreen);
   const setFullscreen = useAppStore((state) => state.setFullscreen);
 
@@ -45,8 +47,14 @@ export function AppShell() {
         {!isFullscreen ? <Sidebar /> : null}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
-          <CanvasStagePlaceholder />
-          {!isFullscreen ? <ControlsPanelPlaceholder /> : null}
+          {activeSimulation === 'projectile-motion' ? (
+            <ProjectileSimulation />
+          ) : (
+            <>
+              <CanvasStagePlaceholder />
+              {!isFullscreen ? <ControlsPanelPlaceholder /> : null}
+            </>
+          )}
         </main>
 
         {isFullscreen ? (

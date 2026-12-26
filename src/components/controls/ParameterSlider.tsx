@@ -1,0 +1,196 @@
+import { useEffect, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react';
+import type { ParameterDefinition } from '../../engine/types';
+import { MathFormula } from '../common/MathFormula';
+
+export interface ParameterSliderProps {
+  definition: ParameterDefinition;
+  value: number;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+  className?: string;
+}
+
+function clampValue(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function getDecimalPlaces(step: number): number {
+  if (!Number.isFinite(step) || step <= 0) {
+    return 0;
+  }
+  const str = String(step);
+  if (str.includes('e-')) {
+    const exp = Number(str.split('e-')[1]);
+    return Number.isFinite(exp) ? exp : 0;
+  }
+  const dotIndex = str.indexOf('.');
+  return dotIndex === -1 ? 0 : str.length - dotIndex - 1;
+}
+
+function formatValue(value: number, step: number): string {
+  const decimals = getDecimalPlaces(step);
+  if (decimals === 0) {
+    return String(Math.round(value));
+  }
+  return value.toFixed(decimals);
+}
+
+export function ParameterSlider({
+  definition,
+  value,
+  onChange,
+  disabled = false,
+  className = '',
+}: ParameterSliderProps) {
+  const { id, label, symbolLatex, unit, min, max, step } = definition;
+  const clampedValue = clampValue(value, min, max);
+  const [inputText, setInputText] = useState<string>(() => formatValue(clampedValue, step));
+  const [isEditing, setIsEditing] = useState(false);
+
+  useEffect(() => {
+    if (!isEditing) {
+      setInputText(formatValue(clampedValue, step));
+    }
+  }, [clampedValue, step, isEditing]);
+
+  const inputId = `param-slider-${id}`;
+  const numberId = `param-number-${id}`;
+
+  const rangeSpan = max - min;
+  const percent = rangeSpan > 0 ? ((clampedValue - min) / rangeSpan) * 100 : 0;
+
+  const handleRangeChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const parsed = Number(event.target.value);
+    if (Number.isFinite(parsed)) {
+      const next = clampValue(parsed, min, max);
+      setInputText(formatValue(next, step));
+      onChange(next);
+    }
+  };
+
+  const commitNumberInput = (raw: string) => {
+    const parsed = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(parsed)) {
+      setInputText(formatValue(clampedValue, step));
+      return;
+    }
+    const next = clampValue(parsed, min, max);
+    setInputText(formatValue(next, step));
+    if (next !== value) {
+      onChange(next);
+    }
+  };
+
+  const handleNumberChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const raw = event.target.value;
+    setInputText(raw);
+    const parsed = Number(raw);
+    if (raw.trim() !== '' && Number.isFinite(parsed)) {
+      onChange(clampValue(parsed, min, max));
+    }
+  };
+
+  const handleNumberFocus = () => {
+    setIsEditing(true);
+  };
+
+  const handleNumberBlur = (event: FocusEvent<HTMLInputElement>) => {
+    setIsEditing(false);
+    commitNumberInput(event.target.value);
+  };
+
+  const handleNumberKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.currentTarget.blur();
+    } else if (event.key === 'Escape') {
+      setInputText(formatValue(clampedValue, step));
+      event.currentTarget.blur();
+    }
+  };
+
+  return (
+    <div
+      className={`nb-theme-transition rounded-lg border p-3 ${disabled ? 'opacity-60' : ''} ${className}`}
+      style={{
+        borderColor: 'var(--nb-border)',
+        backgroundColor: 'var(--nb-surface-muted)',
+      }}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+        <label
+          htmlFor={inputId}
+          className="flex min-w-0 items-center gap-1.5 font-medium"
+        >
+          <span className="shrink-0" style={{ color: 'var(--nb-text)' }}>
+            <MathFormula formula={symbolLatex} />
+          </span>
+          <span className="truncate" style={{ color: 'var(--nb-text-muted)' }}>
+            {label}
+          </span>
+        </label>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <input
+            id={numberId}
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            value={inputText}
+            disabled={disabled}
+            onChange={handleNumberChange}
+            onFocus={handleNumberFocus}
+            onBlur={handleNumberBlur}
+            onKeyDown={handleNumberKeyDown}
+            aria-label={`${label} (valore numerico)`}
+            className="nb-theme-transition w-18 rounded border px-1.5 py-0.5 text-right font-mono text-[11px] font-semibold focus:outline-none"
+            style={{
+              backgroundColor: 'var(--nb-surface)',
+              borderColor: 'var(--nb-border-strong)',
+              color: 'var(--nb-accent)',
+            }}
+          />
+          {unit ? (
+            <span
+              className="min-w-7 font-mono text-[10px]"
+              style={{ color: 'var(--nb-text-muted)' }}
+            >
+              {unit}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      <input
+        id={inputId}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={clampedValue}
+        disabled={disabled}
+        onChange={handleRangeChange}
+        aria-label={label}
+        aria-valuetext={`${formatValue(clampedValue, step)} ${unit}`.trim()}
+        className="nb-slider w-full cursor-pointer disabled:cursor-not-allowed"
+        style={{
+          accentColor: 'var(--nb-accent)',
+          background: `linear-gradient(to right, var(--nb-accent) 0%, var(--nb-accent) ${percent}%, var(--nb-border) ${percent}%, var(--nb-border) 100%)`,
+        }}
+      />
+
+      <div
+        className="mt-1 flex items-center justify-between font-mono text-[10px]"
+        style={{ color: 'var(--nb-text-muted)' }}
+        aria-hidden="true"
+      >
+        <span>
+          {min} {unit}
+        </span>
+        <span>
+          {max} {unit}
+        </span>
+      </div>
+    </div>
+  );
+}
