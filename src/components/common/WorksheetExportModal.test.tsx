@@ -281,4 +281,109 @@ describe('WorksheetExportModal', () => {
     expect(statusRegion).toHaveTextContent('');
     vi.useRealTimers();
   });
+
+  it('skips buildDocument while closed, invokes it once on open, and zero times across keystrokes and solution toggles', () => {
+    const buildDocSpy = vi.fn(
+      (overrides: { title?: string; className?: string; includeSolutions?: boolean }) =>
+        buildProjectileWorksheet(PROJECTILE_PRESETS[0].params, overrides),
+    );
+
+    const { rerender } = render(
+      <WorksheetExportModal
+        isOpen={false}
+        onClose={() => {}}
+        buildDocument={buildDocSpy}
+      />,
+    );
+
+    expect(buildDocSpy).toHaveBeenCalledTimes(0);
+
+    rerender(
+      <WorksheetExportModal
+        isOpen
+        onClose={() => {}}
+        buildDocument={buildDocSpy}
+      />,
+    );
+
+    expect(buildDocSpy).toHaveBeenCalledTimes(1);
+    expect(buildDocSpy).toHaveBeenCalledWith({});
+
+    const defaultTitle = 'Scheda Esercizi — Moto Parabolico';
+    const titleInput = screen.getByLabelText(/titolo scheda/i);
+    const classInput = screen.getByLabelText(/classe \/ sezione/i);
+    const toggle = screen.getByRole('switch', { name: /includi soluzioni/i });
+
+    expect(titleInput).toHaveAttribute('placeholder', defaultTitle);
+
+    // 20 title keystrokes
+    let typedTitle = '';
+    for (let i = 0; i < 20; i++) {
+      typedTitle += String.fromCharCode(65 + (i % 26));
+      fireEvent.change(titleInput, { target: { value: typedTitle } });
+    }
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(typedTitle);
+    expect(titleInput).toHaveAttribute('placeholder', defaultTitle);
+
+    // Class keystrokes
+    fireEvent.change(classInput, { target: { value: '5ª' } });
+    fireEvent.change(classInput, { target: { value: '5ª B' } });
+    expect(screen.getByText(/5ª B/)).toBeInTheDocument();
+
+    // Solution toggles
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('worksheet-solutions-section')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('worksheet-solutions-section')).toBeInTheDocument();
+
+    // Clearing title and class back to whitespace restores default title and clears className
+    fireEvent.change(titleInput, { target: { value: '   ' } });
+    fireEvent.change(classInput, { target: { value: '   ' } });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(defaultTitle);
+    expect(screen.queryByText(/Classe:/)).not.toBeInTheDocument();
+
+    // Still only called once on open
+    expect(buildDocSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('recomputes baseDocument once when buildDocument changes while open and preserves active overrides', () => {
+    const firstBuild = vi.fn(
+      (overrides: { title?: string; className?: string; includeSolutions?: boolean }) =>
+        buildProjectileWorksheet(PROJECTILE_PRESETS[0].params, overrides),
+    );
+    const dragPreset = PROJECTILE_PRESETS.find((p) => p.params.dragCoeff > 0)!;
+    const secondBuild = vi.fn(
+      (overrides: { title?: string; className?: string; includeSolutions?: boolean }) =>
+        buildProjectileWorksheet(dragPreset.params, overrides),
+    );
+
+    const { rerender } = render(
+      <WorksheetExportModal
+        isOpen
+        onClose={() => {}}
+        buildDocument={firstBuild}
+      />,
+    );
+
+    expect(firstBuild).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText(/titolo scheda/i), {
+      target: { value: 'Verifica Personalizzata' },
+    });
+    expect(firstBuild).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <WorksheetExportModal
+        isOpen
+        onClose={() => {}}
+        buildDocument={secondBuild}
+      />,
+    );
+
+    expect(secondBuild).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Verifica Personalizzata');
+    expect(
+      screen.getByText(/resistenza aerodinamica quadratica/i),
+    ).toBeInTheDocument();
+  });
 });

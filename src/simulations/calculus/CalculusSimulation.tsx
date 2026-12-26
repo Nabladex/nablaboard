@@ -164,15 +164,16 @@ export function CalculusSimulation() {
   const [showDerivative, setShowDerivative] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  const buildWorksheet = useCallback(
-    (overrides: Partial<WorksheetMetadata>) => buildCalculusWorksheet(params, overrides),
-    [params],
-  );
-
   const simulation = useMemo(() => simulateCalculus(params), [params]);
   const pointEval = useMemo(
     () => evaluateCalculusFunction(params, params.xPoint),
     [params],
+  );
+
+  const buildWorksheet = useCallback(
+    (overrides: Partial<WorksheetMetadata>) =>
+      buildCalculusWorksheet(params, overrides, { simulation, pointEval }),
+    [params, simulation, pointEval],
   );
 
   const concavityLabel = getConcavityLabel(pointEval.secondDerivative);
