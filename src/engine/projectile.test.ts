@@ -217,6 +217,49 @@ describe('projectile physics engine', () => {
     expect(result.samples.length).toBeLessThanOrEqual(11);
   });
 
+  it('uses the exact analytical fast path for default zero-drag runs and conserves specific mechanical energy', () => {
+    const params: ProjectileParams = {
+      v0: 25,
+      angleDeg: 45,
+      y0: 10,
+      gravity: 9.81,
+      dragCoeff: 0,
+    };
+
+    const ideal = computeIdealProjectileMetrics(params);
+    const expectedSamples = sampleIdealTrajectory(params, 400);
+    const result = simulateProjectile(params);
+
+    expect(result.truncated).toBe(false);
+    expect(result.metrics).toEqual(ideal);
+    expect(result.samples).toEqual(expectedSamples);
+
+    const e0 = 0.5 * params.v0 * params.v0 + params.gravity * params.y0;
+    for (const s of result.samples) {
+      const energy = 0.5 * s.speed * s.speed + params.gravity * s.y;
+      expect(energy).toBeCloseTo(e0, 9);
+    }
+  });
+
+  it('falls back to numerical RK4 when custom dt or maxSteps is supplied at zero drag', () => {
+    const params: ProjectileParams = {
+      v0: 25,
+      angleDeg: 45,
+      y0: 0,
+      gravity: 9.81,
+      dragCoeff: 0,
+    };
+
+    const customDtResult = simulateProjectile(params, { dt: 0.05 });
+    expect(customDtResult.truncated).toBe(false);
+    expect(customDtResult.samples.length).not.toBe(401);
+    expect(customDtResult.samples[1].t).toBeCloseTo(0.05, 12);
+
+    const customMaxStepsResult = simulateProjectile(params, { maxSteps: 5 });
+    expect(customMaxStepsResult.truncated).toBe(true);
+    expect(customMaxStepsResult.samples).toHaveLength(6);
+  });
+
   it('exports parameter definitions and the 4 educational presets', () => {
     expect(PROJECTILE_PARAMETER_DEFS).toHaveLength(5);
     expect(PROJECTILE_PARAMETER_DEFS.map((d) => d.id)).toEqual([
