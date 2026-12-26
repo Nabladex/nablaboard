@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import {
   Activity,
   Compass,
@@ -14,18 +14,54 @@ import {
   computeIdealProjectileMetrics,
   sampleIdealTrajectory,
   simulateProjectile,
+  type ProjectileMetrics,
   type ProjectileParams,
+  type ProjectileSimulationResult,
 } from '../../engine/projectile';
 import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
 import { MathFormula } from '../../components/common/MathFormula';
-import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
+import { WorksheetExportFallback } from '../../components/common/WorksheetExportFallback';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import { ProjectilePlaybackStage } from './ProjectilePlaybackStage';
-import {
-  buildProjectileWorksheet,
-  type WorksheetMetadata,
-} from '../../utils/worksheetExport';
+import type { WorksheetMetadata } from '../../utils/worksheetCore';
+
+interface LazyProjectileWorksheetExportProps {
+  params: ProjectileParams;
+  simulation: ProjectileSimulationResult;
+  idealMetrics: ProjectileMetrics | null;
+  onClose: () => void;
+}
+
+const LazyProjectileWorksheetExport = lazy(async () => {
+  const [{ WorksheetExportModal }, { buildProjectileWorksheet }] = await Promise.all([
+    import('../../components/common/WorksheetExportModal'),
+    import('../../utils/worksheetProjectile'),
+  ]);
+
+  function ProjectileWorksheetExport({
+    params,
+    simulation,
+    idealMetrics,
+    onClose,
+  }: LazyProjectileWorksheetExportProps) {
+    const buildDocument = useCallback(
+      (overrides: Partial<WorksheetMetadata>) =>
+        buildProjectileWorksheet(params, overrides, { simulation, idealMetrics }),
+      [params, simulation, idealMetrics],
+    );
+
+    return (
+      <WorksheetExportModal
+        isOpen
+        onClose={onClose}
+        buildDocument={buildDocument}
+      />
+    );
+  }
+
+  return { default: ProjectileWorksheetExport };
+});
 
 type ProjectileParamKey = keyof ProjectileParams;
 
@@ -142,11 +178,7 @@ export function ProjectileSimulation() {
     [params, hasDrag],
   );
 
-  const buildWorksheet = useCallback(
-    (overrides: Partial<WorksheetMetadata>) =>
-      buildProjectileWorksheet(params, overrides, { simulation, idealMetrics }),
-    [params, simulation, idealMetrics],
-  );
+  const handleCloseExport = useCallback(() => setIsExportOpen(false), []);
 
   const idealSamples = useMemo(
     () => (hasDrag ? sampleIdealTrajectory({ ...params, dragCoeff: 0 }, 120) : []),
@@ -481,11 +513,16 @@ export function ProjectileSimulation() {
         </aside>
       ) : null}
 
-      <WorksheetExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        buildDocument={buildWorksheet}
-      />
+      {isExportOpen ? (
+        <Suspense fallback={<WorksheetExportFallback onClose={handleCloseExport} />}>
+          <LazyProjectileWorksheetExport
+            params={params}
+            simulation={simulation}
+            idealMetrics={idealMetrics}
+            onClose={handleCloseExport}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

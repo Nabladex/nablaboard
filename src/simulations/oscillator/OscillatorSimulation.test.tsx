@@ -352,4 +352,24 @@ describe('OscillatorSimulation', () => {
     expect(raf.cancelSpy.mock.calls.length - cancelCallsBefore).toBe(0);
     expect(clearRect.mock.calls.length - drawsBeforePlayback).toBe(frames);
   });
+
+  it('lazy-loads WorksheetExportModal on demand and closes cleanly via Escape', async () => {
+    render(<OscillatorSimulation />);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    const exportBtn = screen.getByRole('button', { name: /Esporta Scheda/i });
+    exportBtn.focus();
+    fireEvent.click(exportBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(
+      screen.getByText('Scheda Esercizi — Oscillatore Armonico Smorzato'),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(exportBtn);
+  });
 });

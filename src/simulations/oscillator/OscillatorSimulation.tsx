@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useId, useMemo, useState } from 'react';
 import {
   Activity,
   Compass,
@@ -16,19 +16,52 @@ import {
   simulateOscillator,
   type DampingRegime,
   type OscillatorParams,
+  type OscillatorSimulationResult,
 } from '../../engine/oscillator';
 import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
-import { type OscillatorViewMode } from '../../components/canvas';
+import type { OscillatorViewMode } from '../../components/canvas/OscillatorCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
-import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
+import { WorksheetExportFallback } from '../../components/common/WorksheetExportFallback';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import { useRovingGroup } from '../../hooks/useRovingGroup';
 import { OscillatorPlaybackStage } from './OscillatorPlaybackStage';
-import {
-  buildOscillatorWorksheet,
-  type WorksheetMetadata,
-} from '../../utils/worksheetExport';
+import type { WorksheetMetadata } from '../../utils/worksheetCore';
+
+interface LazyOscillatorWorksheetExportProps {
+  params: OscillatorParams;
+  simulation: OscillatorSimulationResult;
+  onClose: () => void;
+}
+
+const LazyOscillatorWorksheetExport = lazy(async () => {
+  const [{ WorksheetExportModal }, { buildOscillatorWorksheet }] = await Promise.all([
+    import('../../components/common/WorksheetExportModal'),
+    import('../../utils/worksheetOscillator'),
+  ]);
+
+  function OscillatorWorksheetExport({
+    params,
+    simulation,
+    onClose,
+  }: LazyOscillatorWorksheetExportProps) {
+    const buildDocument = useCallback(
+      (overrides: Partial<WorksheetMetadata>) =>
+        buildOscillatorWorksheet(params, overrides, { simulation }),
+      [params, simulation],
+    );
+
+    return (
+      <WorksheetExportModal
+        isOpen
+        onClose={onClose}
+        buildDocument={buildDocument}
+      />
+    );
+  }
+
+  return { default: OscillatorWorksheetExport };
+});
 
 type OscillatorParamKey = keyof OscillatorParams;
 
@@ -154,11 +187,7 @@ export function OscillatorSimulation() {
   const simulation = useMemo(() => simulateOscillator(params), [params]);
   const duration = params.duration;
 
-  const buildWorksheet = useCallback(
-    (overrides: Partial<WorksheetMetadata>) =>
-      buildOscillatorWorksheet(params, overrides, { simulation }),
-    [params, simulation],
-  );
+  const handleCloseExport = useCallback(() => setIsExportOpen(false), []);
 
   const handleParamChange = useCallback((id: OscillatorParamKey, nextValue: number) => {
     setActivePresetId(null);
@@ -559,11 +588,15 @@ export function OscillatorSimulation() {
         </aside>
       ) : null}
 
-      <WorksheetExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        buildDocument={buildWorksheet}
-      />
+      {isExportOpen ? (
+        <Suspense fallback={<WorksheetExportFallback onClose={handleCloseExport} />}>
+          <LazyOscillatorWorksheetExport
+            params={params}
+            simulation={simulation}
+            onClose={handleCloseExport}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

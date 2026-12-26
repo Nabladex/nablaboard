@@ -8,7 +8,7 @@ import {
   getWorksheetFilename,
   type WorksheetDocument,
   type WorksheetMetadata,
-} from '../../utils/worksheetExport';
+} from '../../utils/worksheetCore';
 import { MathFormula } from './MathFormula';
 
 export { useModalFocusTrap };

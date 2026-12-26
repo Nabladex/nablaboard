@@ -566,4 +566,22 @@ describe('CalculusSimulation', () => {
     expect(cachedViewport.bounds.minX).toBe(cachedDomain[0]);
     expect(splitMs).toBeLessThan(monolithicMs);
   });
+
+  it('lazy-loads WorksheetExportModal on demand and closes cleanly via Escape', async () => {
+    render(<CalculusSimulation />);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    const exportBtn = screen.getByRole('button', { name: /Esporta Scheda/i });
+    exportBtn.focus();
+    fireEvent.click(exportBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText('Scheda Esercizi — Derivate e Integrali')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(exportBtn);
+  });
 });
