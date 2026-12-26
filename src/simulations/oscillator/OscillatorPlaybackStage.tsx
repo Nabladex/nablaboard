@@ -20,6 +20,8 @@ export interface OscillatorPlaybackStageProps {
   x0: number;
   v0: number;
   viewMode: OscillatorViewMode;
+  panelId?: string;
+  panelLabelledBy?: string;
   theme: ThemeMode;
   showVelocityVector: boolean;
   showEnvelope: boolean;
@@ -36,6 +38,8 @@ export function OscillatorPlaybackStage({
   x0,
   v0,
   viewMode,
+  panelId,
+  panelLabelledBy,
   theme,
   showVelocityVector,
   showEnvelope,
@@ -55,22 +59,30 @@ export function OscillatorPlaybackStage({
   return (
     <>
       {/* Interactive Canvas */}
-      <OscillatorCanvas
-        samples={samples}
-        metrics={metrics}
-        currentTime={currentTime}
-        currentSample={currentSample}
-        duration={duration}
-        mass={mass}
-        stiffness={stiffness}
-        damping={damping}
-        x0={x0}
-        v0={v0}
-        viewMode={viewMode}
-        theme={theme}
-        showVelocityVector={showVelocityVector}
-        showEnvelope={showEnvelope}
-      />
+      <div
+        role="tabpanel"
+        id={panelId}
+        aria-labelledby={panelLabelledBy}
+        tabIndex={0}
+        className="flex min-h-[380px] w-full flex-1 flex-col rounded-2xl"
+      >
+        <OscillatorCanvas
+          samples={samples}
+          metrics={metrics}
+          currentTime={currentTime}
+          currentSample={currentSample}
+          duration={duration}
+          mass={mass}
+          stiffness={stiffness}
+          damping={damping}
+          x0={x0}
+          v0={v0}
+          viewMode={viewMode}
+          theme={theme}
+          showVelocityVector={showVelocityVector}
+          showEnvelope={showEnvelope}
+        />
+      </div>
 
       {/* Energy Balance Panel */}
       <EnergyBarPanel currentSample={currentSample} initialEnergy={metrics.initialEnergy} />
