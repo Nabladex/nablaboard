@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   FileText,
@@ -24,18 +24,53 @@ import {
   type CalculusFunctionId,
   type CalculusParams,
   type CalculusSimulationResult,
+  type FunctionEvaluation,
   type RiemannMethod,
 } from '../../engine/calculus';
 import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
-import { CalculusCanvas } from '../../components/canvas';
+import { CalculusCanvas } from '../../components/canvas/CalculusCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
-import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
+import { WorksheetExportFallback } from '../../components/common/WorksheetExportFallback';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
-import {
-  buildCalculusWorksheet,
-  type WorksheetMetadata,
-} from '../../utils/worksheetExport';
+import type { WorksheetMetadata } from '../../utils/worksheetCore';
+
+interface LazyCalculusWorksheetExportProps {
+  params: CalculusParams;
+  simulation: CalculusSimulationResult;
+  pointEval: FunctionEvaluation;
+  onClose: () => void;
+}
+
+const LazyCalculusWorksheetExport = lazy(async () => {
+  const [{ WorksheetExportModal }, { buildCalculusWorksheet }] = await Promise.all([
+    import('../../components/common/WorksheetExportModal'),
+    import('../../utils/worksheetCalculus'),
+  ]);
+
+  function CalculusWorksheetExport({
+    params,
+    simulation,
+    pointEval,
+    onClose,
+  }: LazyCalculusWorksheetExportProps) {
+    const buildDocument = useCallback(
+      (overrides: Partial<WorksheetMetadata>) =>
+        buildCalculusWorksheet(params, overrides, { simulation, pointEval }),
+      [params, simulation, pointEval],
+    );
+
+    return (
+      <WorksheetExportModal
+        isOpen
+        onClose={onClose}
+        buildDocument={buildDocument}
+      />
+    );
+  }
+
+  return { default: CalculusWorksheetExport };
+});
 
 type NumericCalculusParamKey =
   | 'a'
@@ -264,11 +299,7 @@ export function CalculusSimulation() {
     [params, domain, samples, tangent, integral, functionLatex, derivativeLatex],
   );
 
-  const buildWorksheet = useCallback(
-    (overrides: Partial<WorksheetMetadata>) =>
-      buildCalculusWorksheet(params, overrides, { simulation, pointEval }),
-    [params, simulation, pointEval],
-  );
+  const handleCloseExport = useCallback(() => setIsExportOpen(false), []);
 
   const concavityLabel = getConcavityLabel(pointEval.secondDerivative);
   const relativeErrorPercent = (simulation.integral.relativeError * 100).toFixed(2);
@@ -766,11 +797,16 @@ export function CalculusSimulation() {
         </aside>
       ) : null}
 
-      <WorksheetExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        buildDocument={buildWorksheet}
-      />
+      {isExportOpen ? (
+        <Suspense fallback={<WorksheetExportFallback onClose={handleCloseExport} />}>
+          <LazyCalculusWorksheetExport
+            params={params}
+            simulation={simulation}
+            pointEval={pointEval}
+            onClose={handleCloseExport}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

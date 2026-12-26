@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
 import type { OscillatorMetrics, OscillatorSample } from '../../engine/oscillator';
 import type { ThemeMode } from '../../store/useAppStore';
+import { EnergyBarPanel } from '../../components/canvas/EnergyBarPanel';
 import {
-  EnergyBarPanel,
   OscillatorCanvas,
-  interpolateOscillatorSample,
   type OscillatorViewMode,
-} from '../../components/canvas';
+} from '../../components/canvas/OscillatorCanvas';
+import { interpolateOscillatorSample } from '../../components/canvas/interpolateOscillatorSample';
 import { PlaybackBar } from '../../components/controls/PlaybackBar';
 import { useSimulationPlayback } from '../../hooks/useSimulationPlayback';
 

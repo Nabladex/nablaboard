@@ -3,8 +3,6 @@ import { Grid3X3, Minimize2, Presentation } from 'lucide-react';
 import { getIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { ProjectileSimulation } from '../../simulations/projectile/ProjectileSimulation';
 import { applyThemeToDocument, useAppStore } from '../../store/useAppStore';
-import { CanvasStagePlaceholder } from '../canvas';
-import { ControlsPanelPlaceholder } from '../controls';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -100,13 +98,8 @@ export function AppShell() {
               <ProjectileSimulation />
             ) : activeSimulation === 'harmonic-oscillator' ? (
               <OscillatorSimulation />
-            ) : activeSimulation === 'calculus' ? (
-              <CalculusSimulation />
             ) : (
-              <>
-                <CanvasStagePlaceholder />
-                {!isFullscreen ? <ControlsPanelPlaceholder /> : null}
-              </>
+              <CalculusSimulation />
             )}
           </Suspense>
         </main>
