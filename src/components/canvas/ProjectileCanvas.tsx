@@ -40,7 +40,7 @@ const FALLBACK_PALETTES: Record<ThemeMode, CanvasPalette> = {
     text: '#1e252b',
     textMuted: '#52606d',
     accent: '#1d4ed8',
-    accentSecondary: '#e05246',
+    accentSecondary: '#b91c1c',
     border: '#d4dce4',
     gridMajor: 'rgba(29, 78, 216, 0.14)',
     gridMinor: 'rgba(29, 78, 216, 0.06)',

@@ -231,7 +231,7 @@ export function Sidebar({ menuButtonRef }: SidebarProps) {
           ) : (
             <span className="font-medium tracking-wide">{BRAND.signature}</span>
           )}
-          <span className="font-mono text-[10px] opacity-80">
+          <span className="font-mono text-[10px]">
             {BRAND.symbol} v{BRAND.version}
           </span>
         </footer>
