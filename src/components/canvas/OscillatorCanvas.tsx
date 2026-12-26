@@ -16,6 +16,7 @@ import {
   syncCanvasDimensions,
   traceProjectedPath,
 } from './trajectoryBuffers';
+import { useCanvasPalette, type CanvasPalette } from './palette';
 
 export { interpolateOscillatorSample };
 
@@ -37,70 +38,6 @@ export interface OscillatorCanvasProps {
   showVelocityVector?: boolean;
   showEnvelope?: boolean;
   className?: string;
-}
-
-interface CanvasPalette {
-  surface: string;
-  surfaceMuted: string;
-  text: string;
-  textMuted: string;
-  accent: string;
-  accentSecondary: string;
-  border: string;
-  borderStrong: string;
-  gridMajor: string;
-  gridMinor: string;
-}
-
-const FALLBACK_PALETTES: Record<ThemeMode, CanvasPalette> = {
-  paper: {
-    surface: '#ffffff',
-    surfaceMuted: '#eef2f6',
-    text: '#1e252b',
-    textMuted: '#52606d',
-    accent: '#1d4ed8',
-    accentSecondary: '#b91c1c',
-    border: '#d4dce4',
-    borderStrong: '#b8c4d0',
-    gridMajor: 'rgba(29, 78, 216, 0.14)',
-    gridMinor: 'rgba(29, 78, 216, 0.06)',
-  },
-  chalkboard: {
-    surface: '#1d2724',
-    surfaceMuted: '#222f2b',
-    text: '#f0ede4',
-    textMuted: '#a6b0aa',
-    accent: '#f2d16b',
-    accentSecondary: '#7dd3d8',
-    border: '#2e3d38',
-    borderStrong: '#3f524c',
-    gridMajor: 'rgba(240, 237, 228, 0.11)',
-    gridMinor: 'rgba(240, 237, 228, 0.05)',
-  },
-};
-
-function readCanvasPalette(theme: ThemeMode): CanvasPalette {
-  const fallback = FALLBACK_PALETTES[theme];
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return fallback;
-  }
-  const styles = window.getComputedStyle(document.documentElement);
-  const pick = (name: string, fb: string): string => {
-    const val = styles.getPropertyValue(name).trim();
-    return val || fb;
-  };
-  return {
-    surface: pick('--nb-surface', fallback.surface),
-    surfaceMuted: pick('--nb-surface-muted', fallback.surfaceMuted),
-    text: pick('--nb-text', fallback.text),
-    textMuted: pick('--nb-text-muted', fallback.textMuted),
-    accent: pick('--nb-accent', fallback.accent),
-    accentSecondary: pick('--nb-accent-secondary', fallback.accentSecondary),
-    border: pick('--nb-border', fallback.border),
-    borderStrong: pick('--nb-border-strong', fallback.borderStrong),
-    gridMajor: pick('--nb-grid-major', fallback.gridMajor),
-    gridMinor: pick('--nb-grid-minor', fallback.gridMinor),
-  };
 }
 
 function formatTickLabel(value: number): string {
@@ -856,7 +793,7 @@ export function OscillatorCanvas({
     [currentSampleProp, samples, currentTime],
   );
 
-  const palette = useMemo(() => readCanvasPalette(theme), [theme]);
+  const palette = useCanvasPalette(theme);
 
   const stageHeight = Math.round(Math.max(130, Math.min(185, size.height * 0.4)));
   const plotHeight = Math.max(140, size.height - stageHeight);

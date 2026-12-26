@@ -9,6 +9,11 @@ export {
 } from './OscillatorCanvas';
 export { ProjectileCanvas, type ProjectileCanvasProps } from './ProjectileCanvas';
 export {
+  readCanvasPalette,
+  useCanvasPalette,
+  type CanvasPalette,
+} from './palette';
+export {
   DEFAULT_VIEWPORT_MARGINS,
   canvasToWorld,
   computeNiceTicks,
