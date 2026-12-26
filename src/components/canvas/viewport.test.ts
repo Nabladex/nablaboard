@@ -6,6 +6,8 @@ import {
   createViewport,
   resolveMargins,
   worldToCanvas,
+  worldToCanvasX,
+  worldToCanvasY,
 } from './viewport';
 
 describe('viewport helpers', () => {
@@ -74,5 +76,33 @@ describe('viewport helpers', () => {
       expect(ticks[i]).toBeGreaterThan(ticks[i - 1]);
     }
     expect(ticks[ticks.length - 1]).toBeLessThanOrEqual(75);
+  });
+
+  it('matches worldToCanvas within floating-point tolerance via scalar worldToCanvasX/Y helpers', () => {
+    const viewports = [
+      createViewport(800, 400, { minX: 0, maxX: 120, minY: 0, maxY: 60 }, undefined, true),
+      createViewport(
+        760,
+        240,
+        { minX: -2.5, maxX: 2.5, minY: -12, maxY: 12 },
+        { top: 28, right: 24, bottom: 34, left: 56 },
+        false,
+      ),
+    ];
+
+    const testPoints = [
+      { x: 0, y: 0 },
+      { x: -1.75, y: 8.25 },
+      { x: 42.125, y: -6.5 },
+      { x: 120, y: 60 },
+    ];
+
+    for (const vp of viewports) {
+      for (const pt of testPoints) {
+        const projected = worldToCanvas(vp, pt.x, pt.y);
+        expect(worldToCanvasX(vp, pt.x)).toBeCloseTo(projected.px, 10);
+        expect(worldToCanvasY(vp, pt.y)).toBeCloseTo(projected.py, 10);
+      }
+    }
   });
 });

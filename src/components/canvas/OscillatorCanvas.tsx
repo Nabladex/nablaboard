@@ -1,8 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { OscillatorMetrics, OscillatorSample } from '../../engine/oscillator';
 import type { ThemeMode } from '../../store/useAppStore';
-import { computeNiceTicks, createViewport, worldToCanvas } from './viewport';
+import {
+  computeNiceTicks,
+  createViewport,
+  worldToCanvasX,
+  worldToCanvasY,
+  type Viewport,
+} from './viewport';
 import { interpolateOscillatorSample } from './interpolateOscillatorSample';
+import {
+  findLastSampleIndexAtOrBefore,
+  projectOscillatorPhaseSamples,
+  projectOscillatorTimeSamples,
+  syncCanvasDimensions,
+  traceProjectedPath,
+} from './trajectoryBuffers';
 
 export { interpolateOscillatorSample };
 
@@ -234,18 +247,20 @@ function drawDamper(
   ctx.restore();
 }
 
-function drawSpringMassStage(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  stageHeight: number,
-  sample: OscillatorSample | null,
-  metrics: OscillatorMetrics,
-  mass: number,
-  stiffness: number,
-  damping: number,
-  showVelocityVector: boolean,
-  palette: CanvasPalette,
-) {
+const TIME_PLOT_MARGINS = { top: 28, right: 24, bottom: 34, left: 52 } as const;
+const PHASE_PLOT_MARGINS = { top: 28, right: 24, bottom: 34, left: 56 } as const;
+
+interface StageLayout {
+  wallX: number;
+  blockW: number;
+  blockH: number;
+  centerY: number;
+  floorY: number;
+  equilibriumX: number;
+  maxTravelPx: number;
+}
+
+function computeStageLayout(width: number, stageHeight: number): StageLayout {
   const wallX = 48;
   const rightPadding = 44;
   const blockW = Math.min(72, Math.max(52, width * 0.095));
@@ -259,11 +274,17 @@ function drawSpringMassStage(
     40,
     Math.min(equilibriumX - wallX - blockW / 2 - 42, usableRight - equilibriumX),
   );
-  const xScale = Math.max(metrics.maxDisplacement, 0.5);
-  const xVal = sample ? sample.x : 0;
-  const vVal = sample ? sample.v : 0;
-  const massCenterX = equilibriumX + (xVal / xScale) * maxTravelPx;
-  const massLeftX = massCenterX - blockW / 2;
+
+  return { wallX, blockW, blockH, centerY, floorY, equilibriumX, maxTravelPx };
+}
+
+function drawSpringMassBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  stageHeight: number,
+  palette: CanvasPalette,
+) {
+  const { wallX, blockH, centerY, floorY, equilibriumX } = computeStageLayout(width, stageHeight);
 
   // Stage label
   ctx.save();
@@ -323,6 +344,40 @@ function drawSpringMassStage(
   ctx.textBaseline = 'top';
   ctx.fillText('x = 0', equilibriumX, floorY + 14);
   ctx.restore();
+
+  // Divider line separating upper stage and lower plot
+  ctx.save();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(16, stageHeight);
+  ctx.lineTo(width - 16, stageHeight);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSpringMassDynamic(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  stageHeight: number,
+  sample: OscillatorSample | null,
+  metrics: OscillatorMetrics,
+  mass: number,
+  stiffness: number,
+  damping: number,
+  showVelocityVector: boolean,
+  palette: CanvasPalette,
+) {
+  const { wallX, blockW, blockH, centerY, floorY, equilibriumX, maxTravelPx } = computeStageLayout(
+    width,
+    stageHeight,
+  );
+
+  const xScale = Math.max(metrics.maxDisplacement, 0.5);
+  const xVal = sample ? sample.x : 0;
+  const vVal = sample ? sample.v : 0;
+  const massCenterX = equilibriumX + (xVal / xScale) * maxTravelPx;
+  const massLeftX = massCenterX - blockW / 2;
 
   // Spring (and optional parallel damper when c > 0)
   const hasDamper = damping > 0;
@@ -394,25 +449,16 @@ function drawSpringMassStage(
       );
     }
   }
-
-  // Divider line separating upper stage and lower plot
-  ctx.save();
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(16, stageHeight);
-  ctx.lineTo(width - 16, stageHeight);
-  ctx.stroke();
-  ctx.restore();
 }
 
-function drawTimePlot(
+function drawTimePlotStatic(
   ctx: CanvasRenderingContext2D,
   width: number,
   topOffset: number,
   plotHeight: number,
-  samples: readonly OscillatorSample[],
-  currentSample: OscillatorSample | null,
+  viewport: Viewport,
+  projectedCurve: Float32Array,
+  sampleCount: number,
   metrics: OscillatorMetrics,
   duration: number,
   x0: number,
@@ -421,27 +467,14 @@ function drawTimePlot(
   palette: CanvasPalette,
 ) {
   const maxXAbs = Math.max(metrics.maxDisplacement * 1.15, 0.5);
-  const margins = { top: 28, right: 24, bottom: 34, left: 52 };
-  const viewport = createViewport(
-    width,
-    plotHeight,
-    {
-      minX: 0,
-      maxX: Math.max(duration, 1),
-      minY: -maxXAbs,
-      maxY: maxXAbs,
-    },
-    margins,
-    false,
-  );
 
   ctx.save();
   ctx.translate(0, topOffset);
 
-  const axisLeft = margins.left;
-  const axisRight = width - margins.right;
-  const axisTop = margins.top;
-  const axisBottom = plotHeight - margins.bottom;
+  const axisLeft = TIME_PLOT_MARGINS.left;
+  const axisRight = width - TIME_PLOT_MARGINS.right;
+  const axisTop = TIME_PLOT_MARGINS.top;
+  const axisBottom = plotHeight - TIME_PLOT_MARGINS.bottom;
 
   const tTicks = computeNiceTicks(0, Math.max(duration, 1), 6);
   const xTicks = computeNiceTicks(-maxXAbs, maxXAbs, 5);
@@ -458,13 +491,13 @@ function drawTimePlot(
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (const tt of tTicks) {
-    const { px } = worldToCanvas(viewport, tt, 0);
+    const px = worldToCanvasX(viewport, tt);
     if (px < axisLeft - 1 || px > axisRight + 1) continue;
     ctx.moveTo(px, axisTop);
     ctx.lineTo(px, axisBottom);
   }
   for (const xx of xTicks) {
-    const { py } = worldToCanvas(viewport, 0, xx);
+    const py = worldToCanvasY(viewport, xx);
     if (py < axisTop - 1 || py > axisBottom + 1) continue;
     ctx.moveTo(axisLeft, py);
     ctx.lineTo(axisRight, py);
@@ -472,12 +505,12 @@ function drawTimePlot(
   ctx.stroke();
 
   // Axes
-  const origin = worldToCanvas(viewport, 0, 0);
+  const originPy = worldToCanvasY(viewport, 0);
   ctx.strokeStyle = palette.textMuted;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(axisLeft, origin.py);
-  ctx.lineTo(axisRight, origin.py);
+  ctx.moveTo(axisLeft, originPy);
+  ctx.lineTo(axisRight, originPy);
   ctx.moveTo(axisLeft, axisTop);
   ctx.lineTo(axisLeft, axisBottom);
   ctx.stroke();
@@ -488,14 +521,14 @@ function drawTimePlot(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   for (const tt of tTicks) {
-    const { px } = worldToCanvas(viewport, tt, 0);
+    const px = worldToCanvasX(viewport, tt);
     if (px < axisLeft - 1 || px > axisRight + 1) continue;
     ctx.fillText(formatTickLabel(tt), px, axisBottom + 6);
   }
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (const xx of xTicks) {
-    const { py } = worldToCanvas(viewport, 0, xx);
+    const py = worldToCanvasY(viewport, xx);
     if (py < axisTop - 1 || py > axisBottom + 1) continue;
     ctx.fillText(formatTickLabel(xx), axisLeft - 8, py);
   }
@@ -527,7 +560,8 @@ function drawTimePlot(
         for (let i = 0; i <= steps; i++) {
           const t = (i / steps) * duration;
           const env = sign * amp * Math.exp(-gamma * t);
-          const { px, py } = worldToCanvas(viewport, t, env);
+          const px = worldToCanvasX(viewport, t);
+          const py = worldToCanvasY(viewport, env);
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
@@ -538,49 +572,13 @@ function drawTimePlot(
   }
 
   // Full x(t) curve
-  if (samples.length > 1) {
+  if (sampleCount > 1) {
     ctx.save();
     ctx.strokeStyle = palette.accent;
     ctx.lineWidth = 2.2;
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    samples.forEach((pt, index) => {
-      const { px, py } = worldToCanvas(viewport, pt.t, pt.x);
-      if (index === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Vertical cursor and current point
-  if (currentSample) {
-    const cursor = worldToCanvas(viewport, currentSample.t, currentSample.x);
-
-    ctx.save();
-    ctx.strokeStyle = palette.accentSecondary;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(cursor.px, axisTop);
-    ctx.lineTo(cursor.px, axisBottom);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.save();
-    ctx.fillStyle = palette.accentSecondary;
-    ctx.globalAlpha = 0.22;
-    ctx.beginPath();
-    ctx.arc(cursor.px, cursor.py, 10, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = palette.accentSecondary;
-    ctx.strokeStyle = palette.surface;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cursor.px, cursor.py, 5, 0, Math.PI * 2);
-    ctx.fill();
+    traceProjectedPath(ctx, projectedCurve, sampleCount);
     ctx.stroke();
     ctx.restore();
   }
@@ -588,39 +586,77 @@ function drawTimePlot(
   ctx.restore();
 }
 
-function drawPhasePortrait(
+function drawTimePlotDynamic(
+  ctx: CanvasRenderingContext2D,
+  topOffset: number,
+  plotHeight: number,
+  viewport: Viewport,
+  currentSample: OscillatorSample | null,
+  palette: CanvasPalette,
+) {
+  if (!currentSample) {
+    return;
+  }
+
+  const axisTop = TIME_PLOT_MARGINS.top;
+  const axisBottom = plotHeight - TIME_PLOT_MARGINS.bottom;
+  const cursorPx = worldToCanvasX(viewport, currentSample.t);
+  const cursorPy = worldToCanvasY(viewport, currentSample.x);
+
+  ctx.save();
+  ctx.translate(0, topOffset);
+
+  ctx.save();
+  ctx.strokeStyle = palette.accentSecondary;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(cursorPx, axisTop);
+  ctx.lineTo(cursorPx, axisBottom);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = palette.accentSecondary;
+  ctx.globalAlpha = 0.22;
+  ctx.beginPath();
+  ctx.arc(cursorPx, cursorPy, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = palette.accentSecondary;
+  ctx.strokeStyle = palette.surface;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cursorPx, cursorPy, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawPhasePortraitStatic(
   ctx: CanvasRenderingContext2D,
   width: number,
   topOffset: number,
   plotHeight: number,
-  samples: readonly OscillatorSample[],
-  currentSample: OscillatorSample | null,
+  viewport: Viewport,
+  projectedCurve: Float32Array,
+  sampleCount: number,
   metrics: OscillatorMetrics,
   palette: CanvasPalette,
 ) {
   const maxXAbs = Math.max(metrics.maxDisplacement * 1.18, 0.5);
   const maxVAbs = Math.max(metrics.maxSpeed * 1.18, 0.5);
-  const margins = { top: 28, right: 24, bottom: 34, left: 56 };
-  const viewport = createViewport(
-    width,
-    plotHeight,
-    {
-      minX: -maxXAbs,
-      maxX: maxXAbs,
-      minY: -maxVAbs,
-      maxY: maxVAbs,
-    },
-    margins,
-    false,
-  );
 
   ctx.save();
   ctx.translate(0, topOffset);
 
-  const axisLeft = margins.left;
-  const axisRight = width - margins.right;
-  const axisTop = margins.top;
-  const axisBottom = plotHeight - margins.bottom;
+  const axisLeft = PHASE_PLOT_MARGINS.left;
+  const axisRight = width - PHASE_PLOT_MARGINS.right;
+  const axisTop = PHASE_PLOT_MARGINS.top;
+  const axisBottom = plotHeight - PHASE_PLOT_MARGINS.bottom;
 
   const xTicks = computeNiceTicks(-maxXAbs, maxXAbs, 6);
   const vTicks = computeNiceTicks(-maxVAbs, maxVAbs, 5);
@@ -636,13 +672,13 @@ function drawPhasePortrait(
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (const xx of xTicks) {
-    const { px } = worldToCanvas(viewport, xx, 0);
+    const px = worldToCanvasX(viewport, xx);
     if (px < axisLeft - 1 || px > axisRight + 1) continue;
     ctx.moveTo(px, axisTop);
     ctx.lineTo(px, axisBottom);
   }
   for (const vv of vTicks) {
-    const { py } = worldToCanvas(viewport, 0, vv);
+    const py = worldToCanvasY(viewport, vv);
     if (py < axisTop - 1 || py > axisBottom + 1) continue;
     ctx.moveTo(axisLeft, py);
     ctx.lineTo(axisRight, py);
@@ -650,14 +686,15 @@ function drawPhasePortrait(
   ctx.stroke();
 
   // Crosshair axes through (0, 0)
-  const origin = worldToCanvas(viewport, 0, 0);
+  const originPx = worldToCanvasX(viewport, 0);
+  const originPy = worldToCanvasY(viewport, 0);
   ctx.strokeStyle = palette.textMuted;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(axisLeft, origin.py);
-  ctx.lineTo(axisRight, origin.py);
-  ctx.moveTo(origin.px, axisTop);
-  ctx.lineTo(origin.px, axisBottom);
+  ctx.moveTo(axisLeft, originPy);
+  ctx.lineTo(axisRight, originPy);
+  ctx.moveTo(originPx, axisTop);
+  ctx.lineTo(originPx, axisBottom);
   ctx.stroke();
 
   // Ticks
@@ -666,14 +703,14 @@ function drawPhasePortrait(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   for (const xx of xTicks) {
-    const { px } = worldToCanvas(viewport, xx, 0);
+    const px = worldToCanvasX(viewport, xx);
     if (px < axisLeft - 1 || px > axisRight + 1) continue;
     ctx.fillText(formatTickLabel(xx), px, axisBottom + 6);
   }
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (const vv of vTicks) {
-    const { py } = worldToCanvas(viewport, 0, vv);
+    const py = worldToCanvasY(viewport, vv);
     if (py < axisTop - 1 || py > axisBottom + 1) continue;
     ctx.fillText(formatTickLabel(vv), axisLeft - 8, py);
   }
@@ -686,68 +723,73 @@ function drawPhasePortrait(
   ctx.fillText('x (m)', axisRight, plotHeight - 4);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('v (m/s)', origin.px + 6, axisTop + 2);
+  ctx.fillText('v (m/s)', originPx + 6, axisTop + 2);
 
   // Full faint trajectory
-  if (samples.length > 1) {
+  if (sampleCount > 1) {
     ctx.save();
     ctx.strokeStyle = palette.accent;
     ctx.globalAlpha = 0.25;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    samples.forEach((pt, index) => {
-      const { px, py } = worldToCanvas(viewport, pt.x, pt.v);
-      if (index === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
+    traceProjectedPath(ctx, projectedCurve, sampleCount);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Highlighted trajectory up to currentTime
-  if (currentSample && samples.length > 1) {
-    ctx.save();
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 2.4;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    let started = false;
-    for (let i = 0; i < samples.length; i++) {
-      const pt = samples[i];
-      if (pt.t > currentSample.t) break;
-      const { px, py } = worldToCanvas(viewport, pt.x, pt.v);
-      if (!started) {
-        ctx.moveTo(px, py);
-        started = true;
-      } else {
-        ctx.lineTo(px, py);
-      }
-    }
-    const curPt = worldToCanvas(viewport, currentSample.x, currentSample.v);
-    if (started) {
-      ctx.lineTo(curPt.px, curPt.py);
-    }
-    ctx.stroke();
-    ctx.restore();
+  ctx.restore();
+}
 
-    // Moving point
-    ctx.save();
-    ctx.fillStyle = palette.accentSecondary;
-    ctx.globalAlpha = 0.22;
-    ctx.beginPath();
-    ctx.arc(curPt.px, curPt.py, 10, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = palette.accentSecondary;
-    ctx.strokeStyle = palette.surface;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(curPt.px, curPt.py, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+function drawPhasePortraitDynamic(
+  ctx: CanvasRenderingContext2D,
+  topOffset: number,
+  viewport: Viewport,
+  samples: readonly OscillatorSample[],
+  projectedCurve: Float32Array,
+  currentSample: OscillatorSample | null,
+  palette: CanvasPalette,
+) {
+  if (!currentSample || samples.length <= 1) {
+    return;
   }
+
+  const curPx = worldToCanvasX(viewport, currentSample.x);
+  const curPy = worldToCanvasY(viewport, currentSample.v);
+  const lastIdx = findLastSampleIndexAtOrBefore(samples, currentSample.t);
+
+  ctx.save();
+  ctx.translate(0, topOffset);
+
+  // Highlighted trajectory up to currentSample.t using binary search + pre-projected buffer
+  ctx.save();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const started = traceProjectedPath(ctx, projectedCurve, lastIdx + 1);
+  if (started) {
+    ctx.lineTo(curPx, curPy);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // Moving point
+  ctx.save();
+  ctx.fillStyle = palette.accentSecondary;
+  ctx.globalAlpha = 0.22;
+  ctx.beginPath();
+  ctx.arc(curPx, curPy, 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = palette.accentSecondary;
+  ctx.strokeStyle = palette.surface;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(curPx, curPy, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 
   ctx.restore();
 }
@@ -770,6 +812,7 @@ export function OscillatorCanvas({
   className = '',
 }: OscillatorCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ width: 760, height: 420 });
 
@@ -813,97 +856,185 @@ export function OscillatorCanvas({
     [currentSampleProp, samples, currentTime],
   );
 
+  const palette = useMemo(() => readCanvasPalette(theme), [theme]);
+
+  const stageHeight = Math.round(Math.max(130, Math.min(185, size.height * 0.4)));
+  const plotHeight = Math.max(140, size.height - stageHeight);
+
+  const plotViewport = useMemo(() => {
+    if (viewMode === 'time') {
+      const maxXAbs = Math.max(metrics.maxDisplacement * 1.15, 0.5);
+      return createViewport(
+        size.width,
+        plotHeight,
+        {
+          minX: 0,
+          maxX: Math.max(duration, 1),
+          minY: -maxXAbs,
+          maxY: maxXAbs,
+        },
+        TIME_PLOT_MARGINS,
+        false,
+      );
+    }
+    const maxXAbs = Math.max(metrics.maxDisplacement * 1.18, 0.5);
+    const maxVAbs = Math.max(metrics.maxSpeed * 1.18, 0.5);
+    return createViewport(
+      size.width,
+      plotHeight,
+      {
+        minX: -maxXAbs,
+        maxX: maxXAbs,
+        minY: -maxVAbs,
+        maxY: maxVAbs,
+      },
+      PHASE_PLOT_MARGINS,
+      false,
+    );
+  }, [viewMode, size.width, plotHeight, metrics.maxDisplacement, metrics.maxSpeed, duration]);
+
+  const projectedCurve = useMemo(
+    () =>
+      viewMode === 'time'
+        ? projectOscillatorTimeSamples(samples, plotViewport)
+        : projectOscillatorPhaseSamples(samples, plotViewport),
+    [samples, viewMode, plotViewport],
+  );
+
+  // Static background layer: stage backdrop, plot grid, axes, ticks, decay envelope, full curve
+  useLayoutEffect(() => {
+    const canvas = staticCanvasRef.current;
+    if (!canvas) {
+      return;
+    }
+
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) {
+      return;
+    }
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    syncCanvasDimensions(canvas, size.width, size.height, dpr);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
+
+    drawSpringMassBackdrop(ctx, size.width, stageHeight, palette);
+
+    if (viewMode === 'time') {
+      drawTimePlotStatic(
+        ctx,
+        size.width,
+        stageHeight,
+        plotHeight,
+        plotViewport,
+        projectedCurve,
+        samples.length,
+        metrics,
+        duration,
+        x0,
+        v0,
+        showEnvelope,
+        palette,
+      );
+    } else {
+      drawPhasePortraitStatic(
+        ctx,
+        size.width,
+        stageHeight,
+        plotHeight,
+        plotViewport,
+        projectedCurve,
+        samples.length,
+        metrics,
+        palette,
+      );
+    }
+  }, [
+    size,
+    stageHeight,
+    plotHeight,
+    viewMode,
+    plotViewport,
+    projectedCurve,
+    samples.length,
+    metrics,
+    duration,
+    x0,
+    v0,
+    showEnvelope,
+    palette,
+  ]);
+
+  // Dynamic foreground layer: spring-mass mechanism, time cursor or active phase trail & marker
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
     }
 
-    const renderFrame = () => {
-      let ctx: CanvasRenderingContext2D | null = null;
-      try {
-        ctx = canvas.getContext('2d');
-      } catch {
-        return;
-      }
-      if (!ctx) {
-        return;
-      }
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) {
+      return;
+    }
 
-      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-      const targetW = Math.max(1, Math.round(size.width * dpr));
-      const targetH = Math.max(1, Math.round(size.height * dpr));
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    syncCanvasDimensions(canvas, size.width, size.height, dpr);
 
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size.width, size.height);
+    drawSpringMassDynamic(
+      ctx,
+      size.width,
+      stageHeight,
+      currentSample,
+      metrics,
+      mass,
+      stiffness,
+      damping,
+      showVelocityVector,
+      palette,
+    );
 
-      const palette = readCanvasPalette(theme);
-      const stageHeight = Math.round(Math.max(130, Math.min(185, size.height * 0.4)));
-      const plotHeight = Math.max(140, size.height - stageHeight);
-
-      drawSpringMassStage(
+    if (viewMode === 'time') {
+      drawTimePlotDynamic(ctx, stageHeight, plotHeight, plotViewport, currentSample, palette);
+    } else {
+      drawPhasePortraitDynamic(
         ctx,
-        size.width,
         stageHeight,
+        plotViewport,
+        samples,
+        projectedCurve,
         currentSample,
-        metrics,
-        mass,
-        stiffness,
-        damping,
-        showVelocityVector,
         palette,
       );
-
-      if (viewMode === 'time') {
-        drawTimePlot(
-          ctx,
-          size.width,
-          stageHeight,
-          plotHeight,
-          samples,
-          currentSample,
-          metrics,
-          duration,
-          x0,
-          v0,
-          showEnvelope,
-          palette,
-        );
-      } else {
-        drawPhasePortrait(
-          ctx,
-          size.width,
-          stageHeight,
-          plotHeight,
-          samples,
-          currentSample,
-          metrics,
-          palette,
-        );
-      }
-    };
-
-    renderFrame();
+    }
   }, [
     size,
+    stageHeight,
+    plotHeight,
+    viewMode,
+    plotViewport,
     samples,
+    projectedCurve,
     currentSample,
     metrics,
-    duration,
     mass,
     stiffness,
     damping,
-    x0,
-    v0,
-    viewMode,
-    theme,
     showVelocityVector,
-    showEnvelope,
+    palette,
   ]);
 
   const ariaLabel =
@@ -922,10 +1053,15 @@ export function OscillatorCanvas({
       }}
     >
       <canvas
+        ref={staticCanvasRef}
+        aria-hidden="true"
+        className="pointer-events-none block h-full w-full"
+      />
+      <canvas
         ref={canvasRef}
         role="img"
         aria-label={ariaLabel}
-        className="block h-full w-full"
+        className="absolute inset-0 block h-full w-full"
       />
       {currentSample ? (
         <div

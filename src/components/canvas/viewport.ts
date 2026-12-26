@@ -178,14 +178,29 @@ export function createViewport(
 }
 
 /**
+ * Allocation-free scalar projection from world X (meters) to Canvas pixel X.
+ */
+export function worldToCanvasX(viewport: Viewport, x: number): number {
+  return viewport.margins.left + (x - viewport.bounds.minX) * viewport.scaleX;
+}
+
+/**
+ * Allocation-free scalar projection from world Y (meters) to Canvas pixel Y.
+ * Note: Canvas Y increases downward, world Y increases upward.
+ */
+export function worldToCanvasY(viewport: Viewport, y: number): number {
+  return viewport.height - viewport.margins.bottom - (y - viewport.bounds.minY) * viewport.scaleY;
+}
+
+/**
  * Maps physical world coordinates (x, y) in meters to Canvas pixel coordinates (px, py).
  * Note: Canvas Y increases downward, world Y increases upward.
  */
 export function worldToCanvas(viewport: Viewport, x: number, y: number): ScreenPoint {
-  const px = viewport.margins.left + (x - viewport.bounds.minX) * viewport.scaleX;
-  const py =
-    viewport.height - viewport.margins.bottom - (y - viewport.bounds.minY) * viewport.scaleY;
-  return { px, py };
+  return {
+    px: worldToCanvasX(viewport, x),
+    py: worldToCanvasY(viewport, y),
+  };
 }
 
 /**

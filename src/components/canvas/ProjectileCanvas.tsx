@@ -5,9 +5,18 @@ import {
   computeNiceTicks,
   computeWorldBounds,
   createViewport,
-  worldToCanvas,
+  worldToCanvasX,
+  worldToCanvasY,
   type Viewport,
 } from './viewport';
+import {
+  computeMaxSpeed,
+  findLastSampleIndexAtOrBefore,
+  findPeakSample,
+  projectProjectileSamples,
+  syncCanvasDimensions,
+  traceProjectedPath,
+} from './trajectoryBuffers';
 
 export interface ProjectileCanvasProps {
   samples: readonly ProjectileSample[];
@@ -126,19 +135,6 @@ function interpolateSample(
   };
 }
 
-function findPeakSample(samples: readonly ProjectileSample[]): ProjectileSample | null {
-  if (samples.length === 0) {
-    return null;
-  }
-  let peak = samples[0];
-  for (let i = 1; i < samples.length; i++) {
-    if (samples[i].y > peak.y) {
-      peak = samples[i];
-    }
-  }
-  return peak;
-}
-
 function formatTickLabel(value: number): string {
   if (Math.abs(value) < 1e-9) {
     return '0';
@@ -214,7 +210,8 @@ function drawAxesAndGrid(
   const xTicks = computeNiceTicks(bounds.minX, bounds.maxX, 7);
   const yTicks = computeNiceTicks(bounds.minY, bounds.maxY, 5);
 
-  const origin = worldToCanvas(viewport, 0, 0);
+  const originPx = worldToCanvasX(viewport, 0);
+  const originPy = worldToCanvasY(viewport, 0);
   const axisBottom = height - margins.bottom;
   const axisRight = width - margins.right;
   const axisTop = margins.top;
@@ -226,13 +223,13 @@ function drawAxesAndGrid(
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (const tx of xTicks) {
-    const { px } = worldToCanvas(viewport, tx, 0);
+    const px = worldToCanvasX(viewport, tx);
     if (px < axisLeft - 1 || px > axisRight + 1) continue;
     ctx.moveTo(px, axisTop);
     ctx.lineTo(px, axisBottom);
   }
   for (const ty of yTicks) {
-    const { py } = worldToCanvas(viewport, 0, ty);
+    const py = worldToCanvasY(viewport, ty);
     if (py < axisTop - 1 || py > axisBottom + 1) continue;
     ctx.moveTo(axisLeft, py);
     ctx.lineTo(axisRight, py);
@@ -247,29 +244,29 @@ function drawAxesAndGrid(
 
   // X axis (y = 0)
   ctx.beginPath();
-  ctx.moveTo(axisLeft, origin.py);
-  ctx.lineTo(axisRight + 10, origin.py);
+  ctx.moveTo(axisLeft, originPy);
+  ctx.lineTo(axisRight + 10, originPy);
   ctx.stroke();
 
   // Y axis (x = 0)
   ctx.beginPath();
-  ctx.moveTo(origin.px, axisBottom);
-  ctx.lineTo(origin.px, axisTop - 10);
+  ctx.moveTo(originPx, axisBottom);
+  ctx.lineTo(originPx, axisTop - 10);
   ctx.stroke();
 
   // Axis arrowheads
   ctx.fillStyle = palette.textMuted;
   ctx.beginPath();
-  ctx.moveTo(axisRight + 12, origin.py);
-  ctx.lineTo(axisRight + 5, origin.py - 3.5);
-  ctx.lineTo(axisRight + 5, origin.py + 3.5);
+  ctx.moveTo(axisRight + 12, originPy);
+  ctx.lineTo(axisRight + 5, originPy - 3.5);
+  ctx.lineTo(axisRight + 5, originPy + 3.5);
   ctx.closePath();
   ctx.fill();
 
   ctx.beginPath();
-  ctx.moveTo(origin.px, axisTop - 12);
-  ctx.lineTo(origin.px - 3.5, axisTop - 5);
-  ctx.lineTo(origin.px + 3.5, axisTop - 5);
+  ctx.moveTo(originPx, axisTop - 12);
+  ctx.lineTo(originPx - 3.5, axisTop - 5);
+  ctx.lineTo(originPx + 3.5, axisTop - 5);
   ctx.closePath();
   ctx.fill();
 
@@ -280,26 +277,26 @@ function drawAxesAndGrid(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   for (const tx of xTicks) {
-    const { px } = worldToCanvas(viewport, tx, 0);
+    const px = worldToCanvasX(viewport, tx);
     if (px < axisLeft - 1 || px > axisRight + 1) continue;
     ctx.beginPath();
-    ctx.moveTo(px, origin.py - 3);
-    ctx.lineTo(px, origin.py + 4);
+    ctx.moveTo(px, originPy - 3);
+    ctx.lineTo(px, originPy + 4);
     ctx.stroke();
-    ctx.fillText(formatTickLabel(tx), px, origin.py + 7);
+    ctx.fillText(formatTickLabel(tx), px, originPy + 7);
   }
 
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (const ty of yTicks) {
     if (Math.abs(ty) < 1e-9) continue;
-    const { py } = worldToCanvas(viewport, 0, ty);
+    const py = worldToCanvasY(viewport, ty);
     if (py < axisTop - 1 || py > axisBottom + 1) continue;
     ctx.beginPath();
-    ctx.moveTo(origin.px - 4, py);
-    ctx.lineTo(origin.px + 3, py);
+    ctx.moveTo(originPx - 4, py);
+    ctx.lineTo(originPx + 3, py);
     ctx.stroke();
-    ctx.fillText(formatTickLabel(ty), origin.px - 8, py);
+    ctx.fillText(formatTickLabel(ty), originPx - 8, py);
   }
 
   // Axis titles with units
@@ -307,11 +304,11 @@ function drawAxesAndGrid(
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'bottom';
-  ctx.fillText('x (m)', axisRight + 10, origin.py - 8);
+  ctx.fillText('x (m)', axisRight + 10, originPy - 8);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText('y (m)', origin.px + 9, axisTop - 12);
+  ctx.fillText('y (m)', originPx + 9, axisTop - 12);
 
   ctx.restore();
 }
@@ -330,6 +327,7 @@ export function ProjectileCanvas({
   className = '',
 }: ProjectileCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: 720,
@@ -372,6 +370,8 @@ export function ProjectileCanvas({
     return () => observer.disconnect();
   }, []);
 
+  const palette = useMemo(() => readCanvasPalette(theme), [theme]);
+
   const viewport = useMemo(() => {
     const allPoints =
       showIdealTrajectory && dragCoeff > 0 && idealSamples.length > 0
@@ -381,223 +381,233 @@ export function ProjectileCanvas({
     return createViewport(size.width, size.height, bounds, undefined, true);
   }, [samples, idealSamples, showIdealTrajectory, dragCoeff, size.width, size.height]);
 
+  const peakSample = useMemo(() => findPeakSample(samples), [samples]);
+  const maxSpeed = useMemo(() => computeMaxSpeed(samples), [samples]);
+
+  const projectedSamples = useMemo(
+    () => projectProjectileSamples(samples, viewport),
+    [samples, viewport],
+  );
+
+  const projectedIdealSamples = useMemo(
+    () =>
+      showIdealTrajectory && dragCoeff > 0 && idealSamples.length > 1
+        ? projectProjectileSamples(idealSamples, viewport)
+        : null,
+    [idealSamples, showIdealTrajectory, dragCoeff, viewport],
+  );
+
+  // Static background layer: grid, axes, launch elevation, ideal curve, faint full path, peak marker
+  useLayoutEffect(() => {
+    const canvas = staticCanvasRef.current;
+    if (!canvas) {
+      return;
+    }
+
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) {
+      return;
+    }
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    syncCanvasDimensions(canvas, size.width, size.height, dpr);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
+
+    // Draw grid and cartesian axes
+    drawAxesAndGrid(ctx, viewport, palette);
+
+    // Draw launch height elevation line if y0 > 0
+    if (y0 > 0) {
+      const basePx = worldToCanvasX(viewport, 0);
+      const basePy = worldToCanvasY(viewport, 0);
+      const startPy = worldToCanvasY(viewport, y0);
+      ctx.save();
+      ctx.strokeStyle = palette.textMuted;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(basePx, basePy);
+      ctx.lineTo(basePx, startPy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw dashed ideal trajectory when drag is active
+    if (projectedIdealSamples && projectedIdealSamples.length >= 4) {
+      ctx.save();
+      ctx.strokeStyle = palette.accentSecondary;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.85;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      traceProjectedPath(ctx, projectedIdealSamples, projectedIdealSamples.length >> 1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw subtle full path preview of real trajectory
+    if (samples.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = palette.accent;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      traceProjectedPath(ctx, projectedSamples, samples.length);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Optional peak height marker
+    if (showPeakMarker && metrics.maxHeight > y0 + 0.05 && peakSample) {
+      const peakPx = worldToCanvasX(viewport, peakSample.x);
+      const peakPy = worldToCanvasY(viewport, peakSample.y);
+      const groundPy = worldToCanvasY(viewport, 0);
+
+      ctx.save();
+      ctx.strokeStyle = palette.accent;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(peakPx, peakPy);
+      ctx.lineTo(peakPx, groundPy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = palette.surface;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(peakPx, peakPy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = palette.text;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`Hmax ${metrics.maxHeight.toFixed(1)} m`, peakPx, peakPy - 8);
+      ctx.restore();
+    }
+  }, [
+    size,
+    viewport,
+    palette,
+    samples.length,
+    projectedSamples,
+    projectedIdealSamples,
+    peakSample,
+    metrics.maxHeight,
+    y0,
+    showPeakMarker,
+  ]);
+
+  // Dynamic foreground layer: active trail up to currentTime, velocity vectors, projectile marker
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
     }
 
-    const renderFrame = () => {
-      let ctx: CanvasRenderingContext2D | null = null;
-      try {
-        ctx = canvas.getContext('2d');
-      } catch {
-        return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) {
+      return;
+    }
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    syncCanvasDimensions(canvas, size.width, size.height, dpr);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
+
+    const currentSample = interpolateSample(samples, currentTime);
+    if (!currentSample) {
+      return;
+    }
+
+    const curPx = worldToCanvasX(viewport, currentSample.x);
+    const curPy = worldToCanvasY(viewport, currentSample.y);
+
+    // Draw solid trajectory up to currentTime using binary search + pre-projected buffer
+    if (samples.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      const lastIdx = findLastSampleIndexAtOrBefore(samples, currentTime);
+      const started = traceProjectedPath(ctx, projectedSamples, lastIdx + 1);
+      if (!started) {
+        ctx.moveTo(curPx, curPy);
+      } else {
+        ctx.lineTo(curPx, curPy);
       }
-      if (!ctx) {
-        return;
-      }
+      ctx.stroke();
+      ctx.restore();
+    }
 
-      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-      const targetW = Math.max(1, Math.round(size.width * dpr));
-      const targetH = Math.max(1, Math.round(size.height * dpr));
+    // Draw optional velocity vectors
+    if (showVelocityVectors && currentSample.speed > 0.1) {
+      const vecScale = 58 / Math.max(maxSpeed, 1);
+      const vxPx = currentSample.vx * vecScale;
+      const vyPx = -currentSample.vy * vecScale;
 
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
+      drawArrow(ctx, curPx, curPy, curPx + vxPx, curPy, palette.accentSecondary, 1.75, 'vx', 5, 0);
+      drawArrow(
+        ctx,
+        curPx,
+        curPy,
+        curPx,
+        curPy + vyPx,
+        palette.accentSecondary,
+        1.75,
+        'vy',
+        6,
+        vyPx < 0 ? -4 : 6,
+      );
+      drawArrow(ctx, curPx, curPy, curPx + vxPx, curPy + vyPx, palette.text, 2.25, 'v', 6, -6);
+    }
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size.width, size.height);
+    // Projectile halo + body
+    ctx.save();
+    ctx.fillStyle = palette.accent;
+    ctx.globalAlpha = 0.2;
+    ctx.beginPath();
+    ctx.arc(curPx, curPy, 13, 0, Math.PI * 2);
+    ctx.fill();
 
-      const palette = readCanvasPalette(theme);
-
-      // Draw grid and cartesian axes
-      drawAxesAndGrid(ctx, viewport, palette);
-
-      // Draw launch height elevation line if y0 > 0
-      if (y0 > 0) {
-        const base = worldToCanvas(viewport, 0, 0);
-        const start = worldToCanvas(viewport, 0, y0);
-        ctx.save();
-        ctx.strokeStyle = palette.textMuted;
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(base.px, base.py);
-        ctx.lineTo(start.px, start.py);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw dashed ideal trajectory when drag is active
-      if (showIdealTrajectory && dragCoeff > 0 && idealSamples.length > 1) {
-        ctx.save();
-        ctx.strokeStyle = palette.accentSecondary;
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.85;
-        ctx.setLineDash([7, 6]);
-        ctx.beginPath();
-        idealSamples.forEach((pt, index) => {
-          const { px, py } = worldToCanvas(viewport, pt.x, pt.y);
-          if (index === 0) {
-            ctx.moveTo(px, py);
-          } else {
-            ctx.lineTo(px, py);
-          }
-        });
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw subtle full path preview of real trajectory
-      if (samples.length > 1) {
-        ctx.save();
-        ctx.strokeStyle = palette.accent;
-        ctx.globalAlpha = 0.22;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        samples.forEach((pt, index) => {
-          const { px, py } = worldToCanvas(viewport, pt.x, pt.y);
-          if (index === 0) {
-            ctx.moveTo(px, py);
-          } else {
-            ctx.lineTo(px, py);
-          }
-        });
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw solid trajectory up to currentTime
-      const currentSample = interpolateSample(samples, currentTime);
-      if (samples.length > 1 && currentSample) {
-        ctx.save();
-        ctx.strokeStyle = palette.accent;
-        ctx.lineWidth = 3;
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        let started = false;
-        for (let i = 0; i < samples.length; i++) {
-          const pt = samples[i];
-          if (pt.t > currentTime) {
-            break;
-          }
-          const { px, py } = worldToCanvas(viewport, pt.x, pt.y);
-          if (!started) {
-            ctx.moveTo(px, py);
-            started = true;
-          } else {
-            ctx.lineTo(px, py);
-          }
-        }
-        const curPos = worldToCanvas(viewport, currentSample.x, currentSample.y);
-        if (!started) {
-          ctx.moveTo(curPos.px, curPos.py);
-        } else {
-          ctx.lineTo(curPos.px, curPos.py);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Optional peak height marker
-      if (showPeakMarker && metrics.maxHeight > y0 + 0.05) {
-        const peak = findPeakSample(samples);
-        if (peak) {
-          const peakScreen = worldToCanvas(viewport, peak.x, peak.y);
-          const groundScreen = worldToCanvas(viewport, peak.x, 0);
-
-          ctx.save();
-          ctx.strokeStyle = palette.accent;
-          ctx.globalAlpha = 0.5;
-          ctx.lineWidth = 1.25;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(peakScreen.px, peakScreen.py);
-          ctx.lineTo(groundScreen.px, groundScreen.py);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.globalAlpha = 1;
-
-          ctx.fillStyle = palette.surface;
-          ctx.strokeStyle = palette.accent;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(peakScreen.px, peakScreen.py, 4.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.fillStyle = palette.text;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(`Hmax ${metrics.maxHeight.toFixed(1)} m`, peakScreen.px, peakScreen.py - 8);
-          ctx.restore();
-        }
-      }
-
-      // Draw animated projectile & optional velocity vectors
-      if (currentSample) {
-        const { px, py } = worldToCanvas(viewport, currentSample.x, currentSample.y);
-
-        if (showVelocityVectors && currentSample.speed > 0.1) {
-          const maxSpeed = samples.reduce((acc, s) => Math.max(acc, s.speed), 1);
-          const vecScale = 58 / Math.max(maxSpeed, 1);
-          const vxPx = currentSample.vx * vecScale;
-          const vyPx = -currentSample.vy * vecScale;
-
-          drawArrow(ctx, px, py, px + vxPx, py, palette.accentSecondary, 1.75, 'vx', 5, 0);
-          drawArrow(
-            ctx,
-            px,
-            py,
-            px,
-            py + vyPx,
-            palette.accentSecondary,
-            1.75,
-            'vy',
-            6,
-            vyPx < 0 ? -4 : 6,
-          );
-          drawArrow(ctx, px, py, px + vxPx, py + vyPx, palette.text, 2.25, 'v', 6, -6);
-        }
-
-        // Projectile halo + body
-        ctx.save();
-        ctx.fillStyle = palette.accent;
-        ctx.globalAlpha = 0.2;
-        ctx.beginPath();
-        ctx.arc(px, py, 13, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = palette.accent;
-        ctx.strokeStyle = palette.surface;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(px, py, 6.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    };
-
-    renderFrame();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = palette.accent;
+    ctx.strokeStyle = palette.surface;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(curPx, curPy, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }, [
     size,
     viewport,
+    palette,
     samples,
-    idealSamples,
-    metrics,
+    projectedSamples,
+    maxSpeed,
     currentTime,
-    y0,
-    dragCoeff,
-    theme,
     showVelocityVectors,
-    showPeakMarker,
-    showIdealTrajectory,
   ]);
 
   return (
@@ -611,10 +621,15 @@ export function ProjectileCanvas({
       }}
     >
       <canvas
+        ref={staticCanvasRef}
+        aria-hidden="true"
+        className="pointer-events-none block h-full w-full"
+      />
+      <canvas
         ref={canvasRef}
         role="img"
         aria-label="Grafico interattivo della traiettoria del moto parabolico"
-        className="block h-full w-full"
+        className="absolute inset-0 block h-full w-full"
       />
       {/* Legend overlay */}
       <div
