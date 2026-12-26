@@ -213,7 +213,7 @@ describe('OscillatorSimulation', () => {
     const raf = createRafHarness();
     render(<OscillatorSimulation />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Avvia simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     // First tick initializes the frame timestamp anchor
     raf.step(16);
 
@@ -235,15 +235,15 @@ describe('OscillatorSimulation', () => {
     const raf = createRafHarness();
     render(<OscillatorSimulation />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Avvia simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     raf.step(16);
     raf.step(200);
     expect(screen.getByTestId('playback-time').textContent).toContain('0.20s');
-    expect(screen.getByRole('button', { name: 'Metti in pausa' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pausa, metti in pausa' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Smorzamento critico/i }));
     expect(screen.getByTestId('playback-time').textContent).toContain('0.00s');
-    expect(screen.getByRole('button', { name: 'Avvia simulazione' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play, avvia simulazione' })).toBeInTheDocument();
 
     const scrubber = screen.getByRole('slider', { name: 'Tempo simulazione' });
     fireEvent.change(scrubber, { target: { value: '2.0' } });

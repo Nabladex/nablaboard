@@ -133,8 +133,8 @@ export function AppShell() {
               aria-pressed={isChalkboard}
               aria-label={
                 isChalkboard
-                  ? 'Passa al tema Carta Millimetrata'
-                  : 'Passa al tema Lavagna'
+                  ? 'Lavagna, passa al tema Carta Millimetrata'
+                  : 'Carta, passa al tema Lavagna'
               }
               className="nb-theme-transition inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:opacity-85"
               style={{

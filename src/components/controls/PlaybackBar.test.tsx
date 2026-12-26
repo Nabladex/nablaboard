@@ -72,3 +72,41 @@ describe('PlaybackBar speed radiogroup keyboard navigation', () => {
     expect(double).toHaveAttribute('aria-checked', 'true');
   });
 });
+
+describe('PlaybackBar accessible button labels (WCAG 2.2 SC 2.5.3)', () => {
+  it('prefixes Play/Pause aria-label with exact visible button text', () => {
+    const { rerender } = render(
+      <PlaybackBar
+        currentTime={0}
+        duration={10}
+        isPlaying={false}
+        playbackRate={1}
+        onTogglePlay={vi.fn()}
+        onReset={vi.fn()}
+        onSeek={vi.fn()}
+        onPlaybackRateChange={vi.fn()}
+      />,
+    );
+
+    const playButton = screen.getByRole('button', { name: 'Play, avvia simulazione' });
+    expect(playButton.textContent?.trim()).toBe('Play');
+    expect(playButton.getAttribute('aria-label')?.startsWith('Play')).toBe(true);
+
+    rerender(
+      <PlaybackBar
+        currentTime={1}
+        duration={10}
+        isPlaying={true}
+        playbackRate={1}
+        onTogglePlay={vi.fn()}
+        onReset={vi.fn()}
+        onSeek={vi.fn()}
+        onPlaybackRateChange={vi.fn()}
+      />,
+    );
+
+    const pauseButton = screen.getByRole('button', { name: 'Pausa, metti in pausa' });
+    expect(pauseButton.textContent?.trim()).toBe('Pausa');
+    expect(pauseButton.getAttribute('aria-label')?.startsWith('Pausa')).toBe(true);
+  });
+});

@@ -86,8 +86,8 @@ export function TopBar({ menuButtonRef }: TopBarProps) {
           aria-pressed={isChalkboard}
           aria-label={
             isChalkboard
-              ? 'Passa al tema Carta Millimetrata'
-              : 'Passa al tema Lavagna'
+              ? 'Lavagna, passa al tema Carta Millimetrata'
+              : 'Carta Millimetrata, passa al tema Lavagna'
           }
           className="nb-theme-transition inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-3"
           style={{

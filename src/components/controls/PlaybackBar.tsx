@@ -66,7 +66,7 @@ export function PlaybackBar({
         <button
           type="button"
           onClick={onTogglePlay}
-          aria-label={isPlaying ? 'Metti in pausa' : 'Avvia simulazione'}
+          aria-label={isPlaying ? 'Pausa, metti in pausa' : 'Play, avvia simulazione'}
           className="nb-theme-transition inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold hover:opacity-90"
           style={{
             backgroundColor: 'var(--nb-accent)',
