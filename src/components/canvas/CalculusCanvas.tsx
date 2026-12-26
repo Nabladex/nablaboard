@@ -218,6 +218,10 @@ export function CalculusCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDraggingRef = useRef(false);
+  const cachedRectRef = useRef<DOMRect | null>(null);
+  const pendingPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const lastEmittedXRef = useRef<number>(simulation.tangent.x0);
 
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: 720,
@@ -278,20 +282,73 @@ export function CalculusCanvas({
   const minBound = Math.min(minXPoint, maxXPoint);
   const maxBound = Math.max(minXPoint, maxXPoint);
 
+  const palette = useMemo(() => readCanvasPalette(theme), [theme]);
+
+  useEffect(() => {
+    lastEmittedXRef.current = simulation.tangent.x0;
+  }, [simulation.tangent.x0]);
+
+  useEffect(() => {
+    if (isDraggingRef.current && canvasRef.current) {
+      cachedRectRef.current = canvasRef.current.getBoundingClientRect();
+    } else {
+      cachedRectRef.current = null;
+    }
+  }, [size.width, size.height]);
+
+  useEffect(() => {
+    if (!isDragging || typeof window === 'undefined') {
+      return;
+    }
+    const invalidateCachedRect = () => {
+      cachedRectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidateCachedRect, { passive: true, capture: true });
+    window.addEventListener('resize', invalidateCachedRect, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', invalidateCachedRect, { capture: true });
+      window.removeEventListener('resize', invalidateCachedRect);
+    };
+  }, [isDragging]);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafIdRef.current);
+        }
+        rafIdRef.current = null;
+      }
+      pendingPointerRef.current = null;
+      cachedRectRef.current = null;
+      isDraggingRef.current = false;
+    };
+  }, []);
+
   const updateXFromClient = useCallback(
     (clientX: number, clientY: number) => {
       if (!onChangeXPoint || !canvasRef.current) {
         return;
       }
-      const rect = canvasRef.current.getBoundingClientRect();
+      const rect = cachedRectRef.current ?? canvasRef.current.getBoundingClientRect();
+      if (isDraggingRef.current) {
+        cachedRectRef.current = rect;
+      }
       const px = clientX - rect.left;
       const py = clientY - rect.top;
       const world = canvasToWorld(viewport, px, py);
       const nextX = clampAndRound(world.x, minBound, maxBound, xPointStep);
+      if (Object.is(lastEmittedXRef.current, nextX)) {
+        return;
+      }
+      lastEmittedXRef.current = nextX;
       onChangeXPoint(nextX);
     },
     [onChangeXPoint, viewport, minBound, maxBound, xPointStep],
   );
+
+  const updateXFromClientRef = useRef(updateXFromClient);
+  updateXFromClientRef.current = updateXFromClient;
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
@@ -343,8 +400,16 @@ export function CalculusCanvas({
       if (!onChangeXPoint) {
         return;
       }
+      if (rafIdRef.current !== null) {
+        if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafIdRef.current);
+        }
+        rafIdRef.current = null;
+      }
+      pendingPointerRef.current = null;
       isDraggingRef.current = true;
       setIsDragging(true);
+      cachedRectRef.current = canvasRef.current?.getBoundingClientRect() ?? null;
       if (typeof event.currentTarget.setPointerCapture === 'function') {
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -357,21 +422,47 @@ export function CalculusCanvas({
     [onChangeXPoint, updateXFromClient],
   );
 
-  const handlePointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLCanvasElement>) => {
-      if (!isDraggingRef.current) {
-        return;
+  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!isDraggingRef.current) {
+      return;
+    }
+    pendingPointerRef.current = { clientX: event.clientX, clientY: event.clientY };
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      const point = pendingPointerRef.current;
+      pendingPointerRef.current = null;
+      updateXFromClientRef.current(point.clientX, point.clientY);
+      return;
+    }
+    if (rafIdRef.current !== null) {
+      return;
+    }
+    rafIdRef.current = window.requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      const point = pendingPointerRef.current;
+      pendingPointerRef.current = null;
+      if (point && isDraggingRef.current) {
+        updateXFromClientRef.current(point.clientX, point.clientY);
       }
-      updateXFromClient(event.clientX, event.clientY);
-    },
-    [updateXFromClient],
-  );
+    });
+  }, []);
 
   const endDrag = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!isDraggingRef.current) {
       return;
     }
+    if (rafIdRef.current !== null) {
+      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafIdRef.current);
+      }
+      rafIdRef.current = null;
+    }
+    const pendingPoint = pendingPointerRef.current;
+    pendingPointerRef.current = null;
+    if (pendingPoint) {
+      updateXFromClientRef.current(pendingPoint.clientX, pendingPoint.clientY);
+    }
     isDraggingRef.current = false;
+    cachedRectRef.current = null;
     setIsDragging(false);
     if (typeof event.currentTarget.releasePointerCapture === 'function') {
       try {
@@ -400,11 +491,16 @@ export function CalculusCanvas({
 
     const targetW = Math.max(1, Math.round(size.width));
     const targetH = Math.max(1, Math.round(size.height));
-    canvas.width = Math.round(targetW * dpr);
-    canvas.height = Math.round(targetH * dpr);
+    const pixelW = Math.round(targetW * dpr);
+    const pixelH = Math.round(targetH * dpr);
+    if (canvas.width !== pixelW) {
+      canvas.width = pixelW;
+    }
+    if (canvas.height !== pixelH) {
+      canvas.height = pixelH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const palette = readCanvasPalette(theme);
     const { bounds, margins, plotWidth, plotHeight } = viewport;
 
     const positiveFill = colorWithAlpha(palette.accent, theme === 'chalkboard' ? 0.22 : 0.18);
@@ -805,7 +901,18 @@ export function CalculusCanvas({
       ctx.fillText(item.label, lx + 21, ly);
       lx += 21 + ctx.measureText(item.label).width + 14;
     }
-  }, [simulation, theme, viewport, size.width, size.height, showTangent, showRiemann, showDerivative, isDragging]);
+  }, [
+    simulation,
+    theme,
+    palette,
+    viewport,
+    size.width,
+    size.height,
+    showTangent,
+    showRiemann,
+    showDerivative,
+    isDragging,
+  ]);
 
   const methodLabel = RIEMANN_METHOD_LABELS[simulation.params.riemannMethod];
   const isInteractive = Boolean(onChangeXPoint);

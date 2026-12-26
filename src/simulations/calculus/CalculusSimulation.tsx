@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   FileText,
@@ -156,6 +156,8 @@ export function CalculusSimulation() {
 
   const [params, setParams] = useState<CalculusParams>({ ...DEFAULT_PRESET.params });
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET.id);
+  const xPointRef = useRef(params.xPoint);
+  xPointRef.current = params.xPoint;
 
   const [showTangent, setShowTangent] = useState(true);
   const [showRiemann, setShowRiemann] = useState(true);
@@ -189,11 +191,19 @@ export function CalculusSimulation() {
   );
 
   const handleChangeXPoint = useCallback((nextX: number) => {
+    if (Object.is(xPointRef.current, nextX)) {
+      return;
+    }
+    xPointRef.current = nextX;
     setActivePresetId(null);
-    setParams((prev) => ({
-      ...prev,
-      xPoint: nextX,
-    }));
+    setParams((prev) =>
+      Object.is(prev.xPoint, nextX)
+        ? prev
+        : {
+            ...prev,
+            xPoint: nextX,
+          },
+    );
   }, []);
 
   const handleSelectFunction = useCallback((functionId: CalculusFunctionId) => {
