@@ -66,7 +66,7 @@ export const useAppStore = create<AppState>((set) => ({
   theme: initialTheme,
   activeSimulation: 'projectile-motion',
   isFullscreen: false,
-  isSidebarOpen: true,
+  isSidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
 
   setTheme: (theme) => {
     persistTheme(theme);

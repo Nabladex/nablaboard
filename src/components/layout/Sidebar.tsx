@@ -1,5 +1,8 @@
-import { Activity, ExternalLink, Sigma, Waves } from 'lucide-react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { Activity, ExternalLink, Sigma, Waves, X } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import { SIMULATIONS, type SimulationId } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -14,11 +17,42 @@ function getModuleIcon(id: SimulationId) {
   }
 }
 
-export function Sidebar() {
+export interface SidebarProps {
+  menuButtonRef?: RefObject<HTMLButtonElement | null>;
+}
+
+export function Sidebar({ menuButtonRef }: SidebarProps) {
   const isSidebarOpen = useAppStore((state) => state.isSidebarOpen);
   const activeSimulation = useAppStore((state) => state.activeSimulation);
   const setActiveSimulation = useAppStore((state) => state.setActiveSimulation);
   const setSidebarOpen = useAppStore((state) => state.setSidebarOpen);
+
+  const isMobile = useIsMobileViewport();
+  const prevIsMobileRef = useRef(isMobile);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const isMobileModalOpen = isSidebarOpen && isMobile;
+
+  const handleClose = useCallback(() => {
+    setSidebarOpen(false);
+  }, [setSidebarOpen]);
+
+  useEffect(() => {
+    const wasMobile = prevIsMobileRef.current;
+    prevIsMobileRef.current = isMobile;
+    if (!wasMobile && isMobile && isSidebarOpen) {
+      setSidebarOpen(false);
+    }
+  }, [isMobile, isSidebarOpen, setSidebarOpen]);
+
+  useModalFocusTrap(
+    isMobileModalOpen,
+    sidebarRef,
+    closeButtonRef,
+    handleClose,
+    menuButtonRef,
+  );
 
   if (!isSidebarOpen) {
     return null;
@@ -40,24 +74,48 @@ export function Sidebar() {
     <>
       <div
         className="fixed inset-0 z-30 bg-black/40 lg:hidden"
-        onClick={() => setSidebarOpen(false)}
+        onClick={handleClose}
         aria-hidden="true"
       />
       <aside
-        aria-label="Moduli di simulazione"
-        className="nb-theme-transition absolute inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col justify-between border-r shadow-xl lg:static lg:z-auto lg:shadow-none"
+        id="nb-sidebar"
+        ref={sidebarRef}
+        role={isMobileModalOpen ? 'dialog' : undefined}
+        aria-modal={isMobileModalOpen ? 'true' : undefined}
+        aria-label={isMobileModalOpen ? 'Menu di navigazione' : 'Moduli di simulazione'}
+        tabIndex={isMobileModalOpen ? -1 : undefined}
+        className="nb-theme-transition absolute inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col justify-between border-r shadow-xl outline-none lg:static lg:z-auto lg:shadow-none"
         style={{
           backgroundColor: 'var(--nb-surface)',
           borderColor: 'var(--nb-border)',
         }}
       >
       <div className="p-3">
-        <p
-          className="mb-2 px-2 text-[10px] font-semibold tracking-widest uppercase"
-          style={{ color: 'var(--nb-text-muted)' }}
-        >
-          Moduli
-        </p>
+        <div className="mb-2 flex items-center justify-between px-2">
+          <p
+            className="text-[10px] font-semibold tracking-widest uppercase"
+            style={{ color: 'var(--nb-text-muted)' }}
+          >
+            Moduli
+          </p>
+          {isMobileModalOpen ? (
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={handleClose}
+              aria-label="Chiudi menu di navigazione"
+              className="nb-theme-transition inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden"
+              style={{
+                borderColor: 'var(--nb-border)',
+                backgroundColor: 'var(--nb-surface-muted)',
+                color: 'var(--nb-text)',
+                outlineColor: 'var(--nb-accent)',
+              }}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
 
         <nav className="flex flex-col gap-1.5" aria-label="Elenco moduli">
           {SIMULATIONS.map((sim) => {
@@ -73,7 +131,7 @@ export function Sidebar() {
                 onClick={() => {
                   if (!isComingSoon) {
                     setActiveSimulation(sim.id);
-                    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                    if (isMobile) {
                       setSidebarOpen(false);
                     }
                   }
