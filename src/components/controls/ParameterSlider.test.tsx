@@ -58,4 +58,14 @@ describe('ParameterSlider', () => {
     fireEvent.blur(numberInput);
     expect(numberInput).toHaveValue(0);
   });
+
+  it('does not suppress the keyboard focus outline on the numeric input', () => {
+    render(<ParameterSlider definition={VELOCITY_DEF} value={25} onChange={vi.fn()} />);
+
+    const numberInput = screen.getByRole('spinbutton', {
+      name: 'Velocità iniziale (valore numerico)',
+    });
+
+    expect(numberInput.className).not.toMatch(/\b(focus:)?outline-none\b/);
+  });
 });

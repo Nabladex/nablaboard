@@ -143,7 +143,7 @@ export function ParameterSlider({
             onBlur={handleNumberBlur}
             onKeyDown={handleNumberKeyDown}
             aria-label={`${label} (valore numerico)`}
-            className="nb-theme-transition w-16 rounded border px-1.5 py-0.5 text-right font-mono text-[11px] font-semibold focus:outline-none"
+            className="nb-theme-transition w-16 rounded border px-1.5 py-0.5 text-right font-mono text-[11px] font-semibold"
             style={{
               backgroundColor: 'var(--nb-surface)',
               borderColor: 'var(--nb-border-strong)',

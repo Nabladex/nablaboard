@@ -334,7 +334,7 @@ export function WorksheetExportModal({
                   ? buildDocument({ includeSolutions }).metadata.title
                   : (staticDocument?.metadata.title ?? 'Titolo scheda')
               }
-              className="rounded-lg border px-2.5 py-1.5 text-xs outline-none focus:ring-2"
+              className="rounded-lg border px-2.5 py-1.5 text-xs"
               style={{
                 backgroundColor: 'var(--nb-surface)',
                 borderColor: 'var(--nb-border-strong)',
@@ -355,7 +355,7 @@ export function WorksheetExportModal({
               value={classNameOverride}
               onChange={(event) => setClassNameOverride(event.target.value)}
               placeholder="es. 4ª Liceo Scientifico"
-              className="rounded-lg border px-2.5 py-1.5 text-xs outline-none focus:ring-2"
+              className="rounded-lg border px-2.5 py-1.5 text-xs"
               style={{
                 backgroundColor: 'var(--nb-surface)',
                 borderColor: 'var(--nb-border-strong)',
