@@ -1,17 +1,12 @@
 import { Suspense, lazy, useEffect, useRef } from 'react';
 import { Grid3X3, Minimize2, Presentation } from 'lucide-react';
 import { getIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { ProjectileSimulation } from '../../simulations/projectile/ProjectileSimulation';
 import { applyThemeToDocument, useAppStore } from '../../store/useAppStore';
 import { CanvasStagePlaceholder } from '../canvas';
 import { ControlsPanelPlaceholder } from '../controls';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
-
-const ProjectileSimulation = lazy(() =>
-  import('../../simulations/projectile/ProjectileSimulation').then((module) => ({
-    default: module.ProjectileSimulation,
-  })),
-);
 
 const OscillatorSimulation = lazy(() =>
   import('../../simulations/oscillator/OscillatorSimulation').then((module) => ({
