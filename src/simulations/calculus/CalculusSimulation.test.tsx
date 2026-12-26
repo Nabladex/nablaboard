@@ -1,8 +1,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { useAppStore } from '../../store/useAppStore';
 import { CalculusSimulation } from './CalculusSimulation';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useAppStore.setState({ isFullscreen: false });
+});
 
 function parseNumber(text: string | null | undefined): number {
   if (!text) {
@@ -17,9 +21,14 @@ describe('CalculusSimulation', () => {
     render(<CalculusSimulation />);
 
     expect(screen.getByRole('heading', { name: 'Derivate e Integrali' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('img', { name: /Grafico interattivo di f\(x\)/i }),
-    ).toBeInTheDocument();
+    const canvasSlider = screen.getByRole('slider', {
+      name: 'Punto di tangenza x₀ sul grafico',
+    });
+    expect(canvasSlider).toBeInTheDocument();
+    expect(canvasSlider).toHaveAttribute(
+      'aria-description',
+      expect.stringMatching(/Grafico interattivo di f\(x\)/i),
+    );
     expect(
       screen.getByText(/Trascina il punto sulla curva per muovere la tangente/i),
     ).toBeInTheDocument();
@@ -52,8 +61,8 @@ describe('CalculusSimulation', () => {
     fireEvent.click(trapezoidBtn);
     expect(trapezoidBtn).toHaveAttribute('aria-pressed', 'true');
     expect(
-      screen.getByRole('img', { name: /partizioni di Riemann \(trapezi\)/i }),
-    ).toBeInTheDocument();
+      screen.getByRole('slider', { name: 'Punto di tangenza x₀ sul grafico' }),
+    ).toHaveAttribute('aria-description', expect.stringMatching(/partizioni di Riemann \(trapezi\)/i));
 
     const expBtn = screen.getByRole('button', { name: 'Esponenziale' });
     fireEvent.click(expBtn);
@@ -72,5 +81,32 @@ describe('CalculusSimulation', () => {
 
     fireEvent.click(derivativeToggle);
     expect(derivativeToggle).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('adjusts tangent point x₀ with keyboard arrows in fullscreen mode when right panel is hidden', () => {
+    useAppStore.setState({ isFullscreen: true });
+    render(<CalculusSimulation />);
+
+    // Right control panel is hidden in fullscreen mode
+    expect(screen.queryByRole('complementary', { name: 'Pannello controlli simulazione' })).toBeNull();
+
+    const canvasSlider = screen.getByRole('slider', {
+      name: 'Punto di tangenza x₀ sul grafico',
+    });
+    expect(canvasSlider).toHaveAttribute('tabindex', '0');
+    expect(canvasSlider).toHaveAttribute('aria-valuenow', '2');
+
+    fireEvent.keyDown(canvasSlider, { key: 'ArrowRight' });
+    expect(canvasSlider).toHaveAttribute('aria-valuenow', '2.1');
+    expect(canvasSlider).toHaveAttribute('aria-valuetext', expect.stringContaining('x₀ = 2.10'));
+
+    fireEvent.keyDown(canvasSlider, { key: 'PageDown' });
+    expect(canvasSlider).toHaveAttribute('aria-valuenow', '1.1');
+
+    fireEvent.keyDown(canvasSlider, { key: 'Home' });
+    expect(canvasSlider).toHaveAttribute('aria-valuenow', '-5');
+
+    fireEvent.keyDown(canvasSlider, { key: 'End' });
+    expect(canvasSlider).toHaveAttribute('aria-valuenow', '5');
   });
 });
