@@ -35,3 +35,8 @@ export function parabolicRange(
   }
   return (v0 * v0 * Math.sin(2 * angleRad)) / g;
 }
+
+export * from './types';
+export * from './integrators';
+export * from './projectile';
+
