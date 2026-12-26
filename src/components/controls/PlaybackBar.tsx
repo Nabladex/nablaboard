@@ -1,5 +1,6 @@
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import type { ChangeEvent } from 'react';
+import { useRovingGroup } from '../../hooks/useRovingGroup';
 
 export const PLAYBACK_RATES = [0.5, 1, 2] as const;
 export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
@@ -34,6 +35,14 @@ export function PlaybackBar({
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const safeTime = clamp(Number.isFinite(currentTime) ? currentTime : 0, 0, safeDuration);
   const progressPercent = safeDuration > 0 ? (safeTime / safeDuration) * 100 : 0;
+
+  const { getItemProps: getRateItemProps } = useRovingGroup({
+    items: PLAYBACK_RATES,
+    activeValue: playbackRate,
+    onSelect: onPlaybackRateChange,
+    orientation: 'both',
+    loop: true,
+  });
 
   const handleScrub = (event: ChangeEvent<HTMLInputElement>) => {
     const parsed = Number(event.target.value);
@@ -129,14 +138,16 @@ export function PlaybackBar({
         role="radiogroup"
         aria-label="Velocità di riproduzione"
       >
-        {PLAYBACK_RATES.map((rate) => {
+        {PLAYBACK_RATES.map((rate, index) => {
           const active = rate === playbackRate;
+          const rovingProps = getRateItemProps(rate, index);
           return (
             <button
               key={rate}
               type="button"
               role="radio"
               aria-checked={active}
+              {...rovingProps}
               onClick={() => onPlaybackRateChange(rate)}
               className="nb-theme-transition cursor-pointer rounded-md px-2 py-1 font-mono text-[11px] font-medium"
               style={

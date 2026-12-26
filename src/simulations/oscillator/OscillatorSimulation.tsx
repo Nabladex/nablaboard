@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import {
   Activity,
   Compass,
@@ -23,6 +23,7 @@ import { type OscillatorViewMode } from '../../components/canvas';
 import { MathFormula } from '../../components/common/MathFormula';
 import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
+import { useRovingGroup } from '../../hooks/useRovingGroup';
 import { OscillatorPlaybackStage } from './OscillatorPlaybackStage';
 import {
   buildOscillatorWorksheet,
@@ -30,6 +31,8 @@ import {
 } from '../../utils/worksheetExport';
 
 type OscillatorParamKey = keyof OscillatorParams;
+
+const OSCILLATOR_VIEW_MODES = ['time', 'phase'] as const satisfies readonly OscillatorViewMode[];
 
 const DEFAULT_PRESET =
   OSCILLATOR_PRESETS.find((preset) => preset.id === 'underdamped') ?? OSCILLATOR_PRESETS[0];
@@ -128,6 +131,19 @@ export function OscillatorSimulation() {
   const [params, setParams] = useState<OscillatorParams>({ ...DEFAULT_PRESET.params });
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET.id);
   const [viewMode, setViewMode] = useState<OscillatorViewMode>('time');
+  const tabIdPrefix = useId();
+  const timeTabId = `${tabIdPrefix}-tab-time`;
+  const phaseTabId = `${tabIdPrefix}-tab-phase`;
+  const chartPanelId = `${tabIdPrefix}-tabpanel`;
+  const activeTabId = viewMode === 'time' ? timeTabId : phaseTabId;
+
+  const { getItemProps: getTabItemProps } = useRovingGroup({
+    items: OSCILLATOR_VIEW_MODES,
+    activeValue: viewMode,
+    onSelect: setViewMode,
+    orientation: 'horizontal',
+    loop: true,
+  });
 
   const [showVelocityVector, setShowVelocityVector] = useState(true);
   const [showEnvelope, setShowEnvelope] = useState(true);
@@ -208,9 +224,12 @@ export function OscillatorSimulation() {
                 aria-label="Modalità grafico inferiore"
               >
                 <button
+                  id={timeTabId}
                   type="button"
                   role="tab"
                   aria-selected={viewMode === 'time'}
+                  aria-controls={chartPanelId}
+                  {...getTabItemProps('time', 0)}
                   onClick={() => setViewMode('time')}
                   className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
                   style={
@@ -228,9 +247,12 @@ export function OscillatorSimulation() {
                   <span>Grafico x(t)</span>
                 </button>
                 <button
+                  id={phaseTabId}
                   type="button"
                   role="tab"
                   aria-selected={viewMode === 'phase'}
+                  aria-controls={chartPanelId}
+                  {...getTabItemProps('phase', 1)}
                   onClick={() => setViewMode('phase')}
                   className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
                   style={
@@ -327,6 +349,8 @@ export function OscillatorSimulation() {
           x0={params.x0}
           v0={params.v0}
           viewMode={viewMode}
+          panelId={chartPanelId}
+          panelLabelledBy={activeTabId}
           theme={theme}
           showVelocityVector={showVelocityVector}
           showEnvelope={showEnvelope}

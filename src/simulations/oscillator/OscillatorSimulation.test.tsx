@@ -159,6 +159,56 @@ describe('OscillatorSimulation', () => {
     expect(phaseTab).toHaveAttribute('aria-selected', 'false');
   });
 
+  it('supports roving tabindex, arrow/Home/End keys, and tabpanel ARIA linkage on the chart tablist', () => {
+    render(<OscillatorSimulation />);
+
+    const timeTab = screen.getByRole('tab', { name: /Grafico x\(t\)/i });
+    const phaseTab = screen.getByRole('tab', { name: /Ritratto di fase/i });
+    const tabpanel = screen.getByRole('tabpanel');
+
+    // Roving tabIndex starts with [0, -1]
+    expect(timeTab.tabIndex).toBe(0);
+    expect(phaseTab.tabIndex).toBe(-1);
+
+    // Stable IDs, aria-controls, and aria-labelledby linkage
+    expect(timeTab.id).toBeTruthy();
+    expect(phaseTab.id).toBeTruthy();
+    expect(tabpanel.id).toBeTruthy();
+    expect(timeTab).toHaveAttribute('aria-controls', tabpanel.id);
+    expect(phaseTab).toHaveAttribute('aria-controls', tabpanel.id);
+    expect(tabpanel).toHaveAttribute('aria-labelledby', timeTab.id);
+
+    // ArrowRight moves focus and selection to Ritratto di fase
+    timeTab.focus();
+    fireEvent.keyDown(timeTab, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(phaseTab);
+    expect(phaseTab).toHaveAttribute('aria-selected', 'true');
+    expect(timeTab).toHaveAttribute('aria-selected', 'false');
+    expect(timeTab.tabIndex).toBe(-1);
+    expect(phaseTab.tabIndex).toBe(0);
+    expect(tabpanel).toHaveAttribute('aria-labelledby', phaseTab.id);
+
+    // ArrowRight wraps back to Grafico x(t)
+    fireEvent.keyDown(phaseTab, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(timeTab);
+    expect(timeTab).toHaveAttribute('aria-selected', 'true');
+    expect(tabpanel).toHaveAttribute('aria-labelledby', timeTab.id);
+
+    // ArrowLeft wraps to Ritratto di fase
+    fireEvent.keyDown(timeTab, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(phaseTab);
+    expect(phaseTab).toHaveAttribute('aria-selected', 'true');
+
+    // Home selects first tab; End selects last tab
+    fireEvent.keyDown(phaseTab, { key: 'Home' });
+    expect(document.activeElement).toBe(timeTab);
+    expect(timeTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(timeTab, { key: 'End' });
+    expect(document.activeElement).toBe(phaseTab);
+    expect(phaseTab).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('does not re-render static controls and calls interpolateOscillatorSample once per frame across 60 playback frames', () => {
     const raf = createRafHarness();
     render(<OscillatorSimulation />);
