@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { OscillatorMetrics, OscillatorSample } from '../../engine/oscillator';
 import type { ThemeMode } from '../../store/useAppStore';
 import { computeNiceTicks, createViewport, worldToCanvas } from './viewport';
@@ -813,7 +813,7 @@ export function OscillatorCanvas({
     [currentSampleProp, samples, currentTime],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
@@ -888,13 +888,7 @@ export function OscillatorCanvas({
       }
     };
 
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      const rafId = window.requestAnimationFrame(renderFrame);
-      return () => window.cancelAnimationFrame(rafId);
-    }
-
     renderFrame();
-    return undefined;
   }, [
     size,
     samples,

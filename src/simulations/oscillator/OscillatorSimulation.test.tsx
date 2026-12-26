@@ -58,16 +58,20 @@ function createRafHarness() {
   const callbacks = new Map<number, FrameRequestCallback>();
   let now = 0;
 
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
-    const id = nextId++;
-    callbacks.set(id, cb);
-    return id;
-  });
-  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id: number) => {
+  const rafSpy = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+  const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id: number) => {
     callbacks.delete(id);
   });
 
   return {
+    rafSpy,
+    cancelSpy,
     step(dtMs = 16) {
       now += dtMs;
       const pending = Array.from(callbacks.entries());
@@ -79,6 +83,27 @@ function createRafHarness() {
       });
     },
   };
+}
+
+function mockCanvasContext2D() {
+  const clearRect = vi.fn();
+  const base: Record<string, unknown> = {
+    clearRect,
+    setTransform: vi.fn(),
+    measureText: vi.fn(() => ({ width: 24 })),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+  };
+  const ctx = new Proxy(base, {
+    get(target, prop: string) {
+      if (!(prop in target)) {
+        target[prop] = vi.fn();
+      }
+      return target[prop];
+    },
+  }) as unknown as CanvasRenderingContext2D;
+
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+  return { clearRect };
 }
 
 function parseNumber(text: string | null | undefined): number {
@@ -276,5 +301,55 @@ describe('OscillatorSimulation', () => {
     );
 
     expect(renderCounts.interpolateCalls - interpolateBefore).toBe(1);
+  });
+
+  it('paints OscillatorCanvas synchronously without nested requestAnimationFrame calls during scrubbing and playback', () => {
+    const raf = createRafHarness();
+    const { clearRect } = mockCanvasContext2D();
+
+    render(<OscillatorSimulation />);
+
+    // Initial mount paints synchronously without queuing a canvas rAF
+    expect(clearRect.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(raf.rafSpy).toHaveBeenCalledTimes(0);
+
+    // Manual timeline scrubbing paints synchronously alongside PlaybackBar and telemetry overlay
+    const drawsBeforeScrub = clearRect.mock.calls.length;
+    const scrubber = screen.getByRole('slider', { name: 'Tempo simulazione' });
+    fireEvent.change(scrubber, { target: { value: '1.5' } });
+    expect(screen.getByTestId('playback-time').textContent).toContain('1.50s');
+    expect(screen.getByText('1.50 s')).toBeInTheDocument();
+    expect(clearRect.mock.calls.length).toBe(drawsBeforeScrub + 1);
+    expect(raf.rafSpy).toHaveBeenCalledTimes(0);
+
+    // Reset to start and run N playback frames: exactly N rAF callbacks, 0 canvas cancels, N synchronous draws
+    fireEvent.change(scrubber, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    // First tick initializes the frame timestamp anchor
+    raf.step(16);
+
+    const frames = 10;
+    const rafCallsBefore = raf.rafSpy.mock.calls.length;
+    const cancelCallsBefore = raf.cancelSpy.mock.calls.length;
+    const drawsBeforePlayback = clearRect.mock.calls.length;
+
+    for (let i = 1; i <= frames; i++) {
+      const timeBefore = screen.getByTestId('playback-time').textContent;
+      const drawsBeforeFrame = clearRect.mock.calls.length;
+      const rafBeforeFrame = raf.rafSpy.mock.calls.length;
+
+      raf.step(16);
+
+      const expectedTime = (i * 0.016).toFixed(2);
+      expect(screen.getByTestId('playback-time').textContent).not.toBe(timeBefore);
+      expect(screen.getByTestId('playback-time').textContent).toContain(`${expectedTime}s`);
+      expect(screen.getByText(`${expectedTime} s`)).toBeInTheDocument();
+      expect(clearRect.mock.calls.length).toBe(drawsBeforeFrame + 1);
+      expect(raf.rafSpy.mock.calls.length).toBe(rafBeforeFrame + 1);
+    }
+
+    expect(raf.rafSpy.mock.calls.length - rafCallsBefore).toBe(frames);
+    expect(raf.cancelSpy.mock.calls.length - cancelCallsBefore).toBe(0);
+    expect(clearRect.mock.calls.length - drawsBeforePlayback).toBe(frames);
   });
 });

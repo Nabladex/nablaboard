@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectileMetrics, ProjectileSample } from '../../engine/projectile';
 import type { ThemeMode } from '../../store/useAppStore';
 import {
@@ -381,7 +381,7 @@ export function ProjectileCanvas({
     return createViewport(size.width, size.height, bounds, undefined, true);
   }, [samples, idealSamples, showIdealTrajectory, dragCoeff, size.width, size.height]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
@@ -584,13 +584,7 @@ export function ProjectileCanvas({
       }
     };
 
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      const rafId = window.requestAnimationFrame(renderFrame);
-      return () => window.cancelAnimationFrame(rafId);
-    }
-
     renderFrame();
-    return undefined;
   }, [
     size,
     viewport,
