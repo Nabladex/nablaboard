@@ -7,7 +7,7 @@
  * RULE: Pure, deterministic TypeScript only. Zero UI/DOM dependencies.
  */
 
-import { rk4Step } from './integrators';
+import { createRk4Scratch, rk4StepInPlace } from './integrators';
 import type { ParameterDefinition, SimulationPreset } from './types';
 
 export type DampingRegime =
@@ -291,10 +291,18 @@ export function simulateOscillator(
 
   const dt = duration / rawDt > maxSteps ? duration / maxSteps : rawDt;
 
-  const derivative = (state: readonly number[]): number[] => {
-    const x = state[0];
-    const v = state[1];
-    return [v, computeAcceleration(x, v, mass, stiffness, damping)];
+  const stiffnessOverMass = stiffness / mass;
+  const dampingOverMass = damping / mass;
+
+  const derivative = (
+    s: ArrayLike<number>,
+    _t: number,
+    out: Float64Array,
+  ): void => {
+    const x = s[0];
+    const v = s[1];
+    out[0] = v;
+    out[1] = -stiffnessOverMass * x - dampingOverMass * v;
   };
 
   const initialSample = makeSample(
@@ -308,7 +316,11 @@ export function simulateOscillator(
   );
   const samples: OscillatorSample[] = [initialSample];
 
-  let state: number[] = [x0, v0];
+  const scratch = createRk4Scratch(2);
+  let state = new Float64Array(2);
+  state[0] = x0;
+  state[1] = v0;
+  let nextState = new Float64Array(2);
   let t = 0;
   let maxDisplacement = Math.abs(initialSample.x);
   let maxSpeed = Math.abs(initialSample.v);
@@ -320,7 +332,7 @@ export function simulateOscillator(
     }
 
     const stepDt = remaining < dt ? remaining : dt;
-    const nextState = rk4Step(state, t, stepDt, derivative);
+    rk4StepInPlace(state, nextState, t, stepDt, derivative, scratch);
     const nextT = remaining < dt ? duration : t + stepDt;
 
     if (!Number.isFinite(nextState[0]) || !Number.isFinite(nextState[1])) {
@@ -341,7 +353,9 @@ export function simulateOscillator(
     maxDisplacement = Math.max(maxDisplacement, Math.abs(sample.x));
     maxSpeed = Math.max(maxSpeed, Math.abs(sample.v));
 
+    const tmp = state;
     state = nextState;
+    nextState = tmp;
     t = nextT;
   }
 

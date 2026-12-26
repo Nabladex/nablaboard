@@ -5,7 +5,7 @@
  * RULE: Pure, deterministic TypeScript only. Zero UI/DOM dependencies.
  */
 
-import { rk4Step } from './integrators';
+import { createRk4Scratch, rk4StepInPlace } from './integrators';
 import type { ParameterDefinition, SimulationPreset } from './types';
 
 export interface ProjectileParams {
@@ -116,28 +116,6 @@ function sanitizeParams(params: ProjectileParams): {
   };
 }
 
-function computeAcceleration(
-  vx: number,
-  vy: number,
-  gravity: number,
-  dragCoeff: number,
-): { ax: number; ay: number; speed: number } {
-  const speed = Math.hypot(vx, vy);
-  if (dragCoeff <= 0 || speed === 0) {
-    return {
-      ax: 0,
-      ay: normalizeZero(-gravity),
-      speed,
-    };
-  }
-  const dragFactor = -dragCoeff * speed;
-  return {
-    ax: normalizeZero(dragFactor * vx),
-    ay: normalizeZero(-gravity + dragFactor * vy),
-    speed,
-  };
-}
-
 function makeSample(
   t: number,
   x: number,
@@ -147,7 +125,14 @@ function makeSample(
   gravity: number,
   dragCoeff: number,
 ): ProjectileSample {
-  const { ax, ay, speed } = computeAcceleration(vx, vy, gravity, dragCoeff);
+  const speed = Math.hypot(vx, vy);
+  let ax = 0;
+  let ay = normalizeZero(-gravity);
+  if (dragCoeff > 0 && speed !== 0) {
+    const dragFactor = -dragCoeff * speed;
+    ax = normalizeZero(dragFactor * vx);
+    ay = normalizeZero(-gravity + dragFactor * vy);
+  }
   return {
     t: normalizeZero(t),
     x: normalizeZero(x),
@@ -272,6 +257,18 @@ export function simulateProjectile(
     dragCoeff: 0,
   });
 
+  if (
+    dragCoeff === 0 &&
+    options?.dt === undefined &&
+    options?.maxSteps === undefined
+  ) {
+    return {
+      samples: sampleIdealTrajectory(params, 400),
+      metrics: ideal,
+      truncated: false,
+    };
+  }
+
   const maxSteps =
     options?.maxSteps !== undefined && Number.isFinite(options.maxSteps) && options.maxSteps > 0
       ? Math.floor(options.maxSteps)
@@ -282,15 +279,39 @@ export function simulateProjectile(
       ? options.dt
       : clamp(ideal.flightTime / 400, 1e-4, 0.01);
 
-  const derivative = (state: readonly number[]): number[] => {
-    const vx = state[2];
-    const vy = state[3];
-    const { ax, ay } = computeAcceleration(vx, vy, gravity, dragCoeff);
-    return [vx, vy, ax, ay];
+  const derivative = (
+    s: ArrayLike<number>,
+    _t: number,
+    out: Float64Array,
+  ): void => {
+    const vx = s[2];
+    const vy = s[3];
+    out[0] = vx;
+    out[1] = vy;
+    if (dragCoeff <= 0) {
+      out[2] = 0;
+      out[3] = -gravity;
+      return;
+    }
+    const speed = Math.hypot(vx, vy);
+    if (speed === 0) {
+      out[2] = 0;
+      out[3] = -gravity;
+      return;
+    }
+    const dragFactor = -dragCoeff * speed;
+    out[2] = dragFactor * vx;
+    out[3] = -gravity + dragFactor * vy;
   };
 
   const samples: ProjectileSample[] = [initialSample];
-  let state: number[] = [0, y0, vx0, vy0];
+  const scratch = createRk4Scratch(4);
+  let state = new Float64Array(4);
+  state[0] = 0;
+  state[1] = y0;
+  state[2] = vx0;
+  state[3] = vy0;
+  let nextState = new Float64Array(4);
   let t = 0;
 
   let maxHeight = y0;
@@ -305,7 +326,7 @@ export function simulateProjectile(
     const prevVx = state[2];
     const prevVy = state[3];
 
-    const nextState = rk4Step(state, t, dt, derivative);
+    rk4StepInPlace(state, nextState, t, dt, derivative, scratch);
     const nextT = prevT + dt;
     const nextX = nextState[0];
     const nextY = nextState[1];
@@ -372,7 +393,9 @@ export function simulateProjectile(
     }
 
     samples.push(makeSample(nextT, nextX, nextY, nextVx, nextVy, gravity, dragCoeff));
+    const tmp = state;
     state = nextState;
+    nextState = tmp;
     t = nextT;
   }
 
