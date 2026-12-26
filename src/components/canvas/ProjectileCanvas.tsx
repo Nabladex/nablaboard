@@ -17,6 +17,7 @@ import {
   syncCanvasDimensions,
   traceProjectedPath,
 } from './trajectoryBuffers';
+import { useCanvasPalette, type CanvasPalette } from './palette';
 
 export interface ProjectileCanvasProps {
   samples: readonly ProjectileSample[];
@@ -30,62 +31,6 @@ export interface ProjectileCanvasProps {
   showPeakMarker?: boolean;
   showIdealTrajectory?: boolean;
   className?: string;
-}
-
-interface CanvasPalette {
-  surface: string;
-  text: string;
-  textMuted: string;
-  accent: string;
-  accentSecondary: string;
-  border: string;
-  gridMajor: string;
-  gridMinor: string;
-}
-
-const FALLBACK_PALETTES: Record<ThemeMode, CanvasPalette> = {
-  paper: {
-    surface: '#ffffff',
-    text: '#1e252b',
-    textMuted: '#52606d',
-    accent: '#1d4ed8',
-    accentSecondary: '#b91c1c',
-    border: '#d4dce4',
-    gridMajor: 'rgba(29, 78, 216, 0.14)',
-    gridMinor: 'rgba(29, 78, 216, 0.06)',
-  },
-  chalkboard: {
-    surface: '#1d2724',
-    text: '#f0ede4',
-    textMuted: '#a6b0aa',
-    accent: '#f2d16b',
-    accentSecondary: '#7dd3d8',
-    border: '#2e3d38',
-    gridMajor: 'rgba(240, 237, 228, 0.11)',
-    gridMinor: 'rgba(240, 237, 228, 0.05)',
-  },
-};
-
-function readCanvasPalette(theme: ThemeMode): CanvasPalette {
-  const fallback = FALLBACK_PALETTES[theme];
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return fallback;
-  }
-  const styles = window.getComputedStyle(document.documentElement);
-  const pick = (name: string, fb: string): string => {
-    const val = styles.getPropertyValue(name).trim();
-    return val || fb;
-  };
-  return {
-    surface: pick('--nb-surface', fallback.surface),
-    text: pick('--nb-text', fallback.text),
-    textMuted: pick('--nb-text-muted', fallback.textMuted),
-    accent: pick('--nb-accent', fallback.accent),
-    accentSecondary: pick('--nb-accent-secondary', fallback.accentSecondary),
-    border: pick('--nb-border', fallback.border),
-    gridMajor: pick('--nb-grid-major', fallback.gridMajor),
-    gridMinor: pick('--nb-grid-minor', fallback.gridMinor),
-  };
 }
 
 /**
@@ -370,7 +315,7 @@ export function ProjectileCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const palette = useMemo(() => readCanvasPalette(theme), [theme]);
+  const palette = useCanvasPalette(theme);
 
   const viewport = useMemo(() => {
     const allPoints =

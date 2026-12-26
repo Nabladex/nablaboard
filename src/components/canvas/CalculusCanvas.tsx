@@ -16,6 +16,7 @@ import {
   createViewport,
   worldToCanvas,
 } from './viewport';
+import { useCanvasPalette } from './palette';
 
 export interface CalculusCanvasProps {
   simulation: CalculusSimulationResult;
@@ -28,78 +29,6 @@ export interface CalculusCanvasProps {
   xPointStep?: number;
   onChangeXPoint?: (nextX: number) => void;
   className?: string;
-}
-
-interface CanvasPalette {
-  surface: string;
-  surfaceMuted: string;
-  text: string;
-  textMuted: string;
-  accent: string;
-  accentSoft: string;
-  accentSecondary: string;
-  accentSecondarySoft: string;
-  border: string;
-  borderStrong: string;
-  gridMajor: string;
-  gridMinor: string;
-}
-
-const FALLBACK_PALETTES: Record<ThemeMode, CanvasPalette> = {
-  paper: {
-    surface: '#ffffff',
-    surfaceMuted: '#eef2f6',
-    text: '#1e252b',
-    textMuted: '#52606d',
-    accent: '#1d4ed8',
-    accentSoft: 'rgba(29, 78, 216, 0.14)',
-    accentSecondary: '#b91c1c',
-    accentSecondarySoft: 'rgba(185, 28, 28, 0.16)',
-    border: '#d4dce4',
-    borderStrong: '#b8c4d0',
-    gridMajor: 'rgba(29, 78, 216, 0.14)',
-    gridMinor: 'rgba(29, 78, 216, 0.06)',
-  },
-  chalkboard: {
-    surface: '#1d2724',
-    surfaceMuted: '#222f2b',
-    text: '#f0ede4',
-    textMuted: '#a6b0aa',
-    accent: '#f2d16b',
-    accentSoft: 'rgba(242, 209, 107, 0.18)',
-    accentSecondary: '#7dd3d8',
-    accentSecondarySoft: 'rgba(125, 211, 216, 0.18)',
-    border: '#2e3d38',
-    borderStrong: '#3f524c',
-    gridMajor: 'rgba(240, 237, 228, 0.11)',
-    gridMinor: 'rgba(240, 237, 228, 0.05)',
-  },
-};
-
-function readCanvasPalette(theme: ThemeMode): CanvasPalette {
-  const fallback = FALLBACK_PALETTES[theme];
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return fallback;
-  }
-  const styles = window.getComputedStyle(document.documentElement);
-  const pick = (name: string, fb: string): string => {
-    const val = styles.getPropertyValue(name).trim();
-    return val || fb;
-  };
-  return {
-    surface: pick('--nb-surface', fallback.surface),
-    surfaceMuted: pick('--nb-surface-muted', fallback.surfaceMuted),
-    text: pick('--nb-text', fallback.text),
-    textMuted: pick('--nb-text-muted', fallback.textMuted),
-    accent: pick('--nb-accent', fallback.accent),
-    accentSoft: pick('--nb-accent-soft', fallback.accentSoft),
-    accentSecondary: pick('--nb-accent-secondary', fallback.accentSecondary),
-    accentSecondarySoft: pick('--nb-accent-secondary-soft', fallback.accentSecondarySoft),
-    border: pick('--nb-border', fallback.border),
-    borderStrong: pick('--nb-border-strong', fallback.borderStrong),
-    gridMajor: pick('--nb-grid-major', fallback.gridMajor),
-    gridMinor: pick('--nb-grid-minor', fallback.gridMinor),
-  };
 }
 
 function colorWithAlpha(color: string, alpha: number): string {
@@ -251,7 +180,7 @@ export function CalculusCanvas({
   const minBound = Math.min(minXPoint, maxXPoint);
   const maxBound = Math.max(minXPoint, maxXPoint);
 
-  const palette = useMemo(() => readCanvasPalette(theme), [theme]);
+  const palette = useCanvasPalette(theme);
 
   useEffect(() => {
     lastEmittedXRef.current = simulation.tangent.x0;
