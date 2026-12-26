@@ -6,9 +6,12 @@ import {
   computeExactIntegral,
   computeRiemannIntegral,
   computeTangentLine,
+  computeTangentLineFromEvaluation,
   evaluateCalculusFunction,
   formatCalculusLatex,
   numericalDerivative,
+  resolveCalculusDomain,
+  sampleCalculusCurve,
   simulateCalculus,
   type CalculusFunctionId,
   type CalculusParams,
@@ -353,6 +356,56 @@ describe('formatCalculusLatex & metadata & simulateCalculus', () => {
       expect(Number.isFinite(sim.integral.approximateArea)).toBe(true);
       expect(sim.functionLatex.length).toBeGreaterThan(0);
       expect(sim.derivativeLatex.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('split stage helpers (resolveCalculusDomain, sampleCalculusCurve, computeTangentLineFromEvaluation)', () => {
+  it('keeps resolved domain invariant while xPoint stays inside [min(x1, x2, -2), max(x1, x2, 2)] and expands outside', () => {
+    const base = { intervalStart: 0, intervalEnd: 3, xPoint: 2 };
+    const initialDomain = resolveCalculusDomain(base);
+
+    expect(resolveCalculusDomain({ ...base, xPoint: -2 })).toEqual(initialDomain);
+    expect(resolveCalculusDomain({ ...base, xPoint: 0 })).toEqual(initialDomain);
+    expect(resolveCalculusDomain({ ...base, xPoint: 1.5 })).toEqual(initialDomain);
+    expect(resolveCalculusDomain({ ...base, xPoint: 3 })).toEqual(initialDomain);
+
+    const expandedHigh = resolveCalculusDomain({ ...base, xPoint: 4.5 });
+    expect(expandedHigh[1]).toBeGreaterThan(initialDomain[1]);
+    expect(expandedHigh).toEqual(
+      simulateCalculus(makeParams({ intervalStart: 0, intervalEnd: 3, xPoint: 4.5 })).domain,
+    );
+
+    const expandedLow = resolveCalculusDomain({ ...base, xPoint: -4 });
+    expect(expandedLow[0]).toBeLessThan(initialDomain[0]);
+    expect(expandedLow).toEqual(
+      simulateCalculus(makeParams({ intervalStart: 0, intervalEnd: 3, xPoint: -4 })).domain,
+    );
+  });
+
+  it('matches simulateCalculus exactly when composing stage helpers across all presets and families', () => {
+    const cases: CalculusParams[] = [
+      ...CALCULUS_PRESETS.map((preset) => preset.params),
+      makeParams({ functionId: 'exponential', a: 1.2, b: 0.4, c: -0.5, xPoint: 4.2 }),
+      makeParams({ functionId: 'trig', a: 2, b: 1.5, c: 0.3, xPoint: -3.8 }),
+    ];
+
+    for (const params of cases) {
+      const full = simulateCalculus(params);
+      const domain = resolveCalculusDomain(params);
+      const samples = sampleCalculusCurve(params, domain);
+      const evaluation = evaluateCalculusFunction(params, params.xPoint);
+      const tangent = computeTangentLineFromEvaluation(evaluation);
+      const integral = computeRiemannIntegral(params);
+      const { functionLatex, derivativeLatex } = formatCalculusLatex(params);
+
+      expect(domain).toEqual(full.domain);
+      expect(samples).toEqual(full.samples);
+      expect(samples).toHaveLength(240);
+      expect(tangent).toEqual(full.tangent);
+      expect(integral).toEqual(full.integral);
+      expect(functionLatex).toBe(full.functionLatex);
+      expect(derivativeLatex).toBe(full.derivativeLatex);
     }
   });
 });

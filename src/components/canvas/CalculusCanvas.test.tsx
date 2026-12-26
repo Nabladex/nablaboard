@@ -1,9 +1,20 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CALCULUS_PRESETS, simulateCalculus, type CalculusParams } from '../../engine/calculus';
+import {
+  CALCULUS_PRESETS,
+  computeTangentLine,
+  simulateCalculus,
+  type CalculusParams,
+  type CalculusSimulationResult,
+} from '../../engine/calculus';
+import * as calculusBounds from './calculusBounds';
+import * as viewportModule from './viewport';
 import { CalculusCanvas } from './CalculusCanvas';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function makeSimulation(overrides: Partial<CalculusParams> = {}) {
   const base = CALCULUS_PRESETS[0].params;
@@ -128,5 +139,78 @@ describe('CalculusCanvas keyboard accessibility', () => {
     const canvas = screen.getByRole('img', { name: /Grafico interattivo di f\(x\)/i });
     expect(canvas).not.toHaveAttribute('tabindex');
     expect(canvas).not.toHaveAttribute('aria-valuenow');
+  });
+});
+
+describe('CalculusCanvas split Y-bounds and viewport memoization', () => {
+  it('matches monolithic computeYBounds across presets, showDerivative toggles, MAX_ABS clamping, and y0 spikes', () => {
+    for (const preset of CALCULUS_PRESETS) {
+      const sim = simulateCalculus(preset.params);
+      for (const showDerivative of [false, true]) {
+        const base = calculusBounds.computeBaseYExtrema(
+          sim.samples,
+          sim.integral.partitions,
+          showDerivative,
+        );
+        const merged = calculusBounds.finalizeYBounds(base, sim.tangent.y0);
+        const full = calculusBounds.computeYBounds(sim, showDerivative);
+        expect(merged).toEqual(full);
+      }
+    }
+
+    // Extreme tangent.y0 is clamped to MAX_ABS = 40
+    const clamped = calculusBounds.finalizeYBounds({ rawMin: -2, rawMax: 3 }, 120);
+    expect(clamped.maxY).toBeCloseTo(40 + (40 - -2) * 0.14, 10);
+
+    // Narrow span (< 2) expands to mid +/- 1.5 before 14% padding
+    const narrow = calculusBounds.finalizeYBounds({ rawMin: 0, rawMax: 0.5 }, 0.25);
+    expect(narrow.minY).toBeCloseTo(0.25 - 1.5 - 3 * 0.14, 10);
+    expect(narrow.maxY).toBeCloseTo(0.25 + 1.5 + 3 * 0.14, 10);
+
+    // tangent.y0 exceeding base extrema expands vertical bounds
+    const base = { rawMin: -1, rawMax: 2 };
+    const normal = calculusBounds.finalizeYBounds(base, 1);
+    const expanded = calculusBounds.finalizeYBounds(base, 8);
+    expect(expanded.maxY).toBeGreaterThan(normal.maxY);
+  });
+
+  it('skips base extrema scan and viewport rebuild when only tangent changes within base vertical bounds', () => {
+    const baseScanSpy = vi.spyOn(calculusBounds, 'computeBaseYExtrema');
+    const createViewportSpy = vi.spyOn(viewportModule, 'createViewport');
+
+    const initialSim = makeSimulation({ xPoint: 0.5 });
+    const { rerender } = render(
+      <CalculusCanvas
+        simulation={initialSim}
+        theme="paper"
+        minXPoint={-5}
+        maxXPoint={5}
+        xPointStep={0.1}
+      />,
+    );
+
+    baseScanSpy.mockClear();
+    createViewportSpy.mockClear();
+
+    // Update only tangent while keeping samples, integral, and domain references stable
+    const nextParams = { ...initialSim.params, xPoint: 2.2 };
+    const updatedSim: CalculusSimulationResult = {
+      ...initialSim,
+      params: nextParams,
+      tangent: computeTangentLine(nextParams),
+    };
+
+    rerender(
+      <CalculusCanvas
+        simulation={updatedSim}
+        theme="paper"
+        minXPoint={-5}
+        maxXPoint={5}
+        xPointStep={0.1}
+      />,
+    );
+
+    expect(baseScanSpy).toHaveBeenCalledTimes(0);
+    expect(createViewportSpy).toHaveBeenCalledTimes(0);
   });
 });

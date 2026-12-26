@@ -107,7 +107,7 @@ function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) ? normalizeZero(value) : fallback;
 }
 
-function sanitizeParams(params: CalculusParams): CalculusParams {
+export function sanitizeCalculusParams(params: CalculusParams): CalculusParams {
   const rawCount = Number.isFinite(params.riemannCount)
     ? Math.round(params.riemannCount)
     : 1;
@@ -123,6 +123,8 @@ function sanitizeParams(params: CalculusParams): CalculusParams {
     riemannMethod: params.riemannMethod,
   };
 }
+
+const sanitizeParams = sanitizeCalculusParams;
 
 function formatNumber(value: number, maxDecimals = 2): string {
   const clean = normalizeZero(value);
@@ -266,14 +268,14 @@ function formatTangentEquationLatex(slope: number, intercept: number): string {
 }
 
 /**
- * Computes the tangent line to f(x) at x = params.xPoint.
+ * Builds the tangent line result from a precomputed FunctionEvaluation at x₀.
  */
-export function computeTangentLine(params: CalculusParams): TangentLineResult {
-  const safeParams = sanitizeParams(params);
-  const { x: x0, y: y0, derivative: slope } = evaluateCalculusFunction(
-    safeParams,
-    safeParams.xPoint,
-  );
+export function computeTangentLineFromEvaluation(
+  evaluation: FunctionEvaluation,
+): TangentLineResult {
+  const x0 = finiteOr(evaluation.x, 0);
+  const y0 = finiteOr(evaluation.y, 0);
+  const slope = finiteOr(evaluation.derivative, 0);
   const intercept = normalizeZero(y0 - slope * x0);
 
   return {
@@ -283,6 +285,15 @@ export function computeTangentLine(params: CalculusParams): TangentLineResult {
     intercept,
     equationLatex: formatTangentEquationLatex(slope, intercept),
   };
+}
+
+/**
+ * Computes the tangent line to f(x) at x = params.xPoint.
+ */
+export function computeTangentLine(params: CalculusParams): TangentLineResult {
+  const safeParams = sanitizeParams(params);
+  const evaluation = evaluateCalculusFunction(safeParams, safeParams.xPoint);
+  return computeTangentLineFromEvaluation(evaluation);
 }
 
 /**
@@ -539,8 +550,12 @@ export function formatCalculusLatex(params: CalculusParams): {
   }
 }
 
-function resolveDomain(
-  params: CalculusParams,
+/**
+ * Resolves the active horizontal sampling domain [xMin, xMax] from the
+ * integration interval, tangency point x₀, and [-2, 2] anchor range.
+ */
+export function resolveCalculusDomain(
+  params: Pick<CalculusParams, 'intervalStart' | 'intervalEnd' | 'xPoint'>,
   explicitDomain?: [number, number],
 ): [number, number] {
   if (
@@ -552,21 +567,56 @@ function resolveDomain(
     return [explicitDomain[0], explicitDomain[1]];
   }
 
-  const minAnchor = Math.min(
-    params.intervalStart,
-    params.intervalEnd,
-    params.xPoint,
-    -2,
-  );
-  const maxAnchor = Math.max(
-    params.intervalStart,
-    params.intervalEnd,
-    params.xPoint,
-    2,
-  );
+  const intervalStart = finiteOr(params.intervalStart, 0);
+  const intervalEnd = finiteOr(params.intervalEnd, 0);
+  const xPoint = finiteOr(params.xPoint, 0);
+
+  const minAnchor = Math.min(intervalStart, intervalEnd, xPoint, -2);
+  const maxAnchor = Math.max(intervalStart, intervalEnd, xPoint, 2);
   const span = Math.max(4, maxAnchor - minAnchor);
   const pad = span * 0.25;
   return [normalizeZero(minAnchor - pad), normalizeZero(maxAnchor + pad)];
+}
+
+/**
+ * Samples f(x) and f'(x) uniformly across the provided horizontal domain.
+ */
+export function sampleCalculusCurve(
+  params: Pick<CalculusParams, 'functionId' | 'a' | 'b' | 'c'>,
+  domain: readonly [number, number],
+  sampleCount: number = DEFAULT_SAMPLE_COUNT,
+): CalculusSamplePoint[] {
+  const safeCount = Math.max(
+    2,
+    Math.round(Number.isFinite(sampleCount) ? sampleCount : DEFAULT_SAMPLE_COUNT),
+  );
+  const safeParams = sanitizeParams({
+    functionId: params.functionId,
+    a: params.a,
+    b: params.b,
+    c: params.c,
+    xPoint: 0,
+    intervalStart: 0,
+    intervalEnd: 0,
+    riemannCount: 1,
+    riemannMethod: 'midpoint',
+  });
+  const xMin = finiteOr(domain[0], -2);
+  const xMax = finiteOr(domain[1], 2);
+  const samples: CalculusSamplePoint[] = [];
+  const step = (xMax - xMin) / (safeCount - 1);
+
+  for (let i = 0; i < safeCount; i += 1) {
+    const x = i === safeCount - 1 ? xMax : xMin + i * step;
+    const evaluation = evaluateCalculusFunction(safeParams, x);
+    samples.push({
+      x: evaluation.x,
+      y: evaluation.y,
+      derivative: evaluation.derivative,
+    });
+  }
+
+  return samples;
 }
 
 /**
@@ -577,29 +627,8 @@ export function simulateCalculus(
   options: CalculusSimulationOptions = {},
 ): CalculusSimulationResult {
   const safeParams = sanitizeParams(params);
-  const domain = resolveDomain(safeParams, options.domain);
-  const sampleCount = Math.max(
-    2,
-    Math.round(
-      Number.isFinite(options.sampleCount)
-        ? (options.sampleCount as number)
-        : DEFAULT_SAMPLE_COUNT,
-    ),
-  );
-
-  const samples: CalculusSamplePoint[] = [];
-  const step = (domain[1] - domain[0]) / (sampleCount - 1);
-
-  for (let i = 0; i < sampleCount; i += 1) {
-    const x = i === sampleCount - 1 ? domain[1] : domain[0] + i * step;
-    const evaluation = evaluateCalculusFunction(safeParams, x);
-    samples.push({
-      x: evaluation.x,
-      y: evaluation.y,
-      derivative: evaluation.derivative,
-    });
-  }
-
+  const domain = resolveCalculusDomain(safeParams, options.domain);
+  const samples = sampleCalculusCurve(safeParams, domain, options.sampleCount);
   const tangent = computeTangentLine(safeParams);
   const integral = computeRiemannIntegral(safeParams);
   const { functionLatex, derivativeLatex } = formatCalculusLatex(safeParams);

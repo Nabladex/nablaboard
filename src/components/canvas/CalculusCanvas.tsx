@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { CalculusSimulationResult } from '../../engine/calculus';
 import type { ThemeMode } from '../../store/useAppStore';
+import { computeBaseYExtrema, finalizeYBounds } from './calculusBounds';
 import {
   canvasToWorld,
   computeNiceTicks,
@@ -149,53 +150,6 @@ function clampAndRound(value: number, min: number, max: number, step: number): n
   return Object.is(bounded, -0) ? 0 : bounded;
 }
 
-function computeYBounds(
-  simulation: CalculusSimulationResult,
-  showDerivative: boolean,
-): { minY: number; maxY: number } {
-  const values: number[] = [0];
-
-  for (const s of simulation.samples) {
-    if (Number.isFinite(s.y)) {
-      values.push(s.y);
-    }
-    if (showDerivative && Number.isFinite(s.derivative)) {
-      values.push(s.derivative);
-    }
-  }
-
-  if (Number.isFinite(simulation.tangent.y0)) {
-    values.push(simulation.tangent.y0);
-  }
-
-  for (const p of simulation.integral.partitions) {
-    if (Number.isFinite(p.height)) values.push(p.height);
-    if (Number.isFinite(p.yLeft)) values.push(p.yLeft);
-    if (Number.isFinite(p.yRight)) values.push(p.yRight);
-  }
-
-  const MAX_ABS = 40;
-  const finite = values.filter((v) => Number.isFinite(v));
-  const rawMin = finite.length > 0 ? Math.min(...finite) : -3;
-  const rawMax = finite.length > 0 ? Math.max(...finite) : 3;
-
-  let minY = Math.max(rawMin, -MAX_ABS);
-  let maxY = Math.min(rawMax, MAX_ABS);
-
-  if (maxY - minY < 2) {
-    const mid = (minY + maxY) / 2;
-    minY = mid - 1.5;
-    maxY = mid + 1.5;
-  }
-
-  const span = maxY - minY;
-  const pad = span * 0.14;
-  return {
-    minY: minY - pad,
-    maxY: maxY + pad,
-  };
-}
-
 const RIEMANN_METHOD_LABELS: Record<CalculusSimulationResult['params']['riemannMethod'], string> = {
   left: 'sinistra',
   right: 'destra',
@@ -263,21 +217,36 @@ export function CalculusCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const viewport = useMemo(() => {
-    const { minY, maxY } = computeYBounds(simulation, showDerivative);
-    return createViewport(
-      size.width,
-      size.height,
-      {
-        minX: simulation.domain[0],
-        maxX: simulation.domain[1],
-        minY,
-        maxY,
-      },
-      { top: 24, right: 24, bottom: 38, left: 48 },
-      false,
-    );
-  }, [simulation, showDerivative, size.width, size.height]);
+  const baseYExtrema = useMemo(
+    () =>
+      computeBaseYExtrema(
+        simulation.samples,
+        simulation.integral.partitions,
+        showDerivative,
+      ),
+    [simulation.samples, simulation.integral.partitions, showDerivative],
+  );
+
+  const { minY, maxY } = finalizeYBounds(baseYExtrema, simulation.tangent.y0);
+  const minX = simulation.domain[0];
+  const maxX = simulation.domain[1];
+
+  const viewport = useMemo(
+    () =>
+      createViewport(
+        size.width,
+        size.height,
+        {
+          minX,
+          maxX,
+          minY,
+          maxY,
+        },
+        { top: 24, right: 24, bottom: 38, left: 48 },
+        false,
+      ),
+    [size.width, size.height, minX, maxX, minY, maxY],
+  );
 
   const minBound = Math.min(minXPoint, maxXPoint);
   const maxBound = Math.max(minXPoint, maxXPoint);
