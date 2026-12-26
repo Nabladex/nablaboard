@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PROJECTILE_PRESETS } from '../../engine';
 import { buildProjectileWorksheet } from '../../utils/worksheetExport';
 import { WorksheetExportModal } from './WorksheetExportModal';
@@ -96,5 +97,188 @@ describe('WorksheetExportModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /copia latex/i }));
     expect(writeTextMock).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Copiato!')).toBeInTheDocument();
+  });
+
+  it('moves initial focus inside the dialog and traps Tab and Shift+Tab cycling', () => {
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Apri esportazione
+          </button>
+          <WorksheetExportModal
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            document={doc}
+          />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Apri esportazione' });
+    opener.focus();
+    fireEvent.click(opener);
+
+    const dialog = screen.getByRole('dialog');
+    const closeBtn = screen.getByRole('button', { name: /chiudi finestra esportazione/i });
+    const printBtn = screen.getByRole('button', { name: /stampa \/ salva pdf/i });
+
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Shift+Tab from first focusable element wraps to last
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(printBtn);
+
+    // Tab from last focusable element wraps back to first
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // If focus somehow moves outside the dialog, Tab pulls it back in
+    opener.focus();
+    expect(dialog.contains(document.activeElement)).toBe(false);
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+  });
+
+  it('restores focus to the opener when closing via Escape, close button, or backdrop', () => {
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Esporta scheda
+          </button>
+          <WorksheetExportModal
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            document={doc}
+          />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Esporta scheda' });
+
+    // 1. Close via Escape
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(opener);
+
+    // 2. Close via close button
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole('button', { name: /chiudi finestra esportazione/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(opener);
+
+    // 3. Close via backdrop click
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('does not throw if the opener element unmounts before modal closes', () => {
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    function Harness() {
+      const [showOpener, setShowOpener] = useState(true);
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          {showOpener ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(true);
+                setShowOpener(false);
+              }}
+            >
+              Apri e rimuovi
+            </button>
+          ) : null}
+          <WorksheetExportModal
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            document={doc}
+          />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Apri e rimuovi' });
+    opener.focus();
+    fireEvent.click(opener);
+
+    expect(opener.isConnected).toBe(false);
+    expect(() => fireEvent.keyDown(window, { key: 'Escape' })).not.toThrow();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('renders a keyboard-focusable scrollable preview region', () => {
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    render(
+      <WorksheetExportModal
+        isOpen
+        onClose={() => {}}
+        document={doc}
+      />,
+    );
+
+    const previewRegion = screen.getByRole('region', {
+      name: 'Anteprima scheda di lavoro',
+    });
+    expect(previewRegion).toHaveAttribute('tabindex', '0');
+    previewRegion.focus();
+    expect(document.activeElement).toBe(previewRegion);
+  });
+
+  it('announces LaTeX copy feedback in a persistent polite status live region', async () => {
+    vi.useFakeTimers();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    render(
+      <WorksheetExportModal
+        isOpen
+        onClose={() => {}}
+        document={doc}
+      />,
+    );
+
+    // Live region is mounted before copy action with empty text
+    const statusRegion = screen.getByRole('status');
+    expect(statusRegion).toHaveAttribute('aria-live', 'polite');
+    expect(statusRegion).toHaveClass('sr-only');
+    expect(statusRegion).toHaveTextContent('');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /copia latex/i }));
+    });
+
+    expect(statusRegion).toHaveTextContent('Codice LaTeX copiato negli appunti');
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(statusRegion).toHaveTextContent('');
+    vi.useRealTimers();
   });
 });
