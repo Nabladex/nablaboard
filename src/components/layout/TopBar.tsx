@@ -1,8 +1,13 @@
+import type { RefObject } from 'react';
 import { Grid3X3, Maximize2, Minimize2, PanelLeft, Presentation } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { useAppStore } from '../../store/useAppStore';
 
-export function TopBar() {
+export interface TopBarProps {
+  menuButtonRef?: RefObject<HTMLButtonElement | null>;
+}
+
+export function TopBar({ menuButtonRef }: TopBarProps) {
   const theme = useAppStore((state) => state.theme);
   const toggleTheme = useAppStore((state) => state.toggleTheme);
   const isFullscreen = useAppStore((state) => state.isFullscreen);
@@ -22,9 +27,11 @@ export function TopBar() {
     >
       <div className="flex min-w-0 items-center gap-2.5">
         <button
+          ref={menuButtonRef}
           type="button"
           onClick={toggleSidebar}
           aria-expanded={isSidebarOpen}
+          aria-controls="nb-sidebar"
           aria-label={isSidebarOpen ? 'Chiudi barra laterale' : 'Apri barra laterale'}
           className="nb-theme-transition inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{

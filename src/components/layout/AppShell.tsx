@@ -1,5 +1,6 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { Grid3X3, Minimize2, Presentation } from 'lucide-react';
+import { getIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { applyThemeToDocument, useAppStore } from '../../store/useAppStore';
 import { CanvasStagePlaceholder } from '../canvas';
 import { ControlsPanelPlaceholder } from '../controls';
@@ -58,9 +59,10 @@ export function AppShell() {
   const isFullscreen = useAppStore((state) => state.isFullscreen);
   const setFullscreen = useAppStore((state) => state.setFullscreen);
   const setSidebarOpen = useAppStore((state) => state.setSidebarOpen);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+    if (getIsMobileViewport()) {
       setSidebarOpen(false);
     }
   }, [setSidebarOpen]);
@@ -92,10 +94,10 @@ export function AppShell() {
         color: 'var(--nb-text)',
       }}
     >
-      {!isFullscreen ? <TopBar /> : null}
+      {!isFullscreen ? <TopBar menuButtonRef={menuButtonRef} /> : null}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {!isFullscreen ? <Sidebar /> : null}
+        {!isFullscreen ? <Sidebar menuButtonRef={menuButtonRef} /> : null}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
           <Suspense fallback={<SimulationFallback />}>

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Download, FileText, Printer, X } from 'lucide-react';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import {
   downloadLatexFile,
   generateWorksheetLatex,
@@ -10,122 +11,7 @@ import {
 } from '../../utils/worksheetExport';
 import { MathFormula } from './MathFormula';
 
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'area[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  'iframe',
-  'object',
-  'embed',
-  '[contenteditable="true"]',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) =>
-      !element.hasAttribute('disabled') &&
-      !element.hasAttribute('hidden') &&
-      element.getAttribute('aria-hidden') !== 'true' &&
-      element.tabIndex >= 0 &&
-      !element.closest('[inert]'),
-  );
-}
-
-/**
- * Traps Tab/Shift+Tab focus within a modal dialog, moves initial focus inside
- * when opened, handles Escape to close, and restores focus to the trigger
- * element on close.
- */
-export function useModalFocusTrap(
-  isActive: boolean,
-  dialogRef: RefObject<HTMLElement | null>,
-  initialFocusRef: RefObject<HTMLElement | null>,
-  onClose: () => void,
-) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    if (!isActive) {
-      return;
-    }
-
-    const previouslyFocused =
-      typeof globalThis.document !== 'undefined' &&
-      globalThis.document.activeElement instanceof HTMLElement
-        ? globalThis.document.activeElement
-        : null;
-
-    const initialTarget = initialFocusRef.current ?? dialogRef.current;
-    if (initialTarget && typeof initialTarget.focus === 'function') {
-      initialTarget.focus();
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab') {
-        return;
-      }
-
-      const dialogEl = dialogRef.current;
-      if (!dialogEl) {
-        return;
-      }
-
-      const focusables = getFocusableElements(dialogEl);
-      if (focusables.length === 0) {
-        event.preventDefault();
-        dialogEl.focus();
-        return;
-      }
-
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active =
-        globalThis.document.activeElement instanceof HTMLElement
-          ? globalThis.document.activeElement
-          : null;
-
-      if (!active || !dialogEl.contains(active)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-        return;
-      }
-
-      if (event.shiftKey) {
-        if (active === first || active === dialogEl) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      if (
-        previouslyFocused &&
-        previouslyFocused.isConnected &&
-        typeof previouslyFocused.focus === 'function'
-      ) {
-        previouslyFocused.focus();
-      }
-    };
-  }, [isActive, dialogRef, initialFocusRef]);
-}
+export { useModalFocusTrap };
 
 export interface WorksheetExportModalProps {
   isOpen: boolean;
