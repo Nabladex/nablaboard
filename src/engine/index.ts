@@ -40,3 +40,4 @@ export * from './types';
 export * from './integrators';
 export * from './projectile';
 export * from './oscillator';
+export * from './calculus';
