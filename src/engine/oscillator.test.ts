@@ -197,4 +197,28 @@ describe('damped harmonic oscillator physics engine', () => {
       'overdamped',
     ]);
   });
+
+  it('preserves energy balance and monotonic dissipation across all four regimes', () => {
+    for (const preset of OSCILLATOR_PRESETS) {
+      const result = simulateOscillator(preset.params);
+      const e0 = result.metrics.initialEnergy;
+      let prevEnergy = result.samples[0].totalEnergy;
+
+      for (const sample of result.samples) {
+        if (result.metrics.regime === 'undamped') {
+          expect(Math.abs(sample.totalEnergy - e0) / e0).toBeLessThan(1e-4);
+        } else {
+          expect(sample.totalEnergy).toBeLessThanOrEqual(prevEnergy + 1e-10);
+          const balance =
+            sample.kineticEnergy + sample.potentialEnergy + sample.dissipatedEnergy;
+          expect(balance).toBeCloseTo(e0, 8);
+        }
+        prevEnergy = sample.totalEnergy;
+      }
+
+      if (result.metrics.regime !== 'undamped') {
+        expect(result.metrics.finalEnergy).toBeLessThan(e0);
+      }
+    }
+  });
 });
