@@ -214,4 +214,15 @@ describe('Sidebar mobile modal dialog & focus trap', () => {
     expect(useAppStore.getState().activeSimulation).toBe('calculus');
     expect(useAppStore.getState().isSidebarOpen).toBe(true);
   });
+
+  it('renders the sidebar version label at full muted-text opacity for WCAG AA contrast', () => {
+    mockMatchMedia(true);
+    useAppStore.setState({ isSidebarOpen: true });
+
+    render(<LayoutHarness />);
+
+    const versionLabel = screen.getByText(/v\d+\.\d+/i);
+    expect(versionLabel).toBeInTheDocument();
+    expect(versionLabel.className).not.toContain('opacity-');
+  });
 });
