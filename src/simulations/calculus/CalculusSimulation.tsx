@@ -14,10 +14,16 @@ import {
   CALCULUS_FUNCTION_LABELS,
   CALCULUS_PARAMETER_DEFS,
   CALCULUS_PRESETS,
+  computeRiemannIntegral,
+  computeTangentLineFromEvaluation,
   evaluateCalculusFunction,
-  simulateCalculus,
+  formatCalculusLatex,
+  resolveCalculusDomain,
+  sampleCalculusCurve,
+  sanitizeCalculusParams,
   type CalculusFunctionId,
   type CalculusParams,
+  type CalculusSimulationResult,
   type RiemannMethod,
 } from '../../engine/calculus';
 import { getSimulationById } from '../../simulations/registry';
@@ -164,10 +170,98 @@ export function CalculusSimulation() {
   const [showDerivative, setShowDerivative] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  const simulation = useMemo(() => simulateCalculus(params), [params]);
-  const pointEval = useMemo(
-    () => evaluateCalculusFunction(params, params.xPoint),
-    [params],
+  const {
+    functionId,
+    a,
+    b,
+    c,
+    xPoint,
+    intervalStart,
+    intervalEnd,
+    riemannCount,
+    riemannMethod,
+  } = params;
+
+  const [domainMin, domainMax] = resolveCalculusDomain({
+    intervalStart,
+    intervalEnd,
+    xPoint,
+  });
+
+  const domain = useMemo<[number, number]>(
+    () => [domainMin, domainMax],
+    [domainMin, domainMax],
+  );
+
+  const samples = useMemo(
+    () => sampleCalculusCurve({ functionId, a, b, c }, [domainMin, domainMax]),
+    [functionId, a, b, c, domainMin, domainMax],
+  );
+
+  const integral = useMemo(
+    () =>
+      computeRiemannIntegral({
+        functionId,
+        a,
+        b,
+        c,
+        xPoint: 0,
+        intervalStart,
+        intervalEnd,
+        riemannCount,
+        riemannMethod,
+      }),
+    [functionId, a, b, c, intervalStart, intervalEnd, riemannCount, riemannMethod],
+  );
+
+  const { functionLatex, derivativeLatex } = useMemo(
+    () =>
+      formatCalculusLatex({
+        functionId,
+        a,
+        b,
+        c,
+        xPoint: 0,
+        intervalStart: 0,
+        intervalEnd: 0,
+        riemannCount: 1,
+        riemannMethod: 'midpoint',
+      }),
+    [functionId, a, b, c],
+  );
+
+  const { pointEval, tangent } = useMemo(() => {
+    const evaluation = evaluateCalculusFunction(
+      {
+        functionId,
+        a,
+        b,
+        c,
+        xPoint,
+        intervalStart: 0,
+        intervalEnd: 0,
+        riemannCount: 1,
+        riemannMethod: 'midpoint',
+      },
+      xPoint,
+    );
+    return {
+      pointEval: evaluation,
+      tangent: computeTangentLineFromEvaluation(evaluation),
+    };
+  }, [functionId, a, b, c, xPoint]);
+
+  const simulation = useMemo<CalculusSimulationResult>(
+    () => ({
+      params: sanitizeCalculusParams(params),
+      domain,
+      samples,
+      tangent,
+      integral,
+      functionLatex,
+      derivativeLatex,
+    }),
+    [params, domain, samples, tangent, integral, functionLatex, derivativeLatex],
   );
 
   const buildWorksheet = useCallback(

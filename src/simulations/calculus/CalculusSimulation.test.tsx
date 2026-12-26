@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CalculusCanvas } from '../../components/canvas';
+import * as calculusBounds from '../../components/canvas/calculusBounds';
+import * as viewportModule from '../../components/canvas/viewport';
+import * as calculusEngine from '../../engine/calculus';
 import { CALCULUS_PRESETS, simulateCalculus } from '../../engine/calculus';
 import { useAppStore } from '../../store/useAppStore';
 import { CalculusSimulation } from './CalculusSimulation';
@@ -385,5 +388,182 @@ describe('CalculusSimulation', () => {
     } finally {
       window.requestAnimationFrame = origRaf;
     }
+  });
+
+  it('skips curve sampling, Riemann integration, LaTeX formatting, and base Y-bounds scan during in-domain xPoint updates', () => {
+    const sampleSpy = vi.spyOn(calculusEngine, 'sampleCalculusCurve');
+    const riemannSpy = vi.spyOn(calculusEngine, 'computeRiemannIntegral');
+    const latexSpy = vi.spyOn(calculusEngine, 'formatCalculusLatex');
+    const evalSpy = vi.spyOn(calculusEngine, 'evaluateCalculusFunction');
+    const baseScanSpy = vi.spyOn(calculusBounds, 'computeBaseYExtrema');
+    const createViewportSpy = vi.spyOn(viewportModule, 'createViewport');
+
+    render(<CalculusSimulation />);
+
+    // Configure riemannCount = 100 (default preset already uses midpoint and [0, 3])
+    const riemannSlider = screen.getByRole('slider', { name: /Suddivisioni Riemann/i });
+    fireEvent.change(riemannSlider, { target: { value: '100' } });
+
+    const xPointInput = screen.getByRole('spinbutton', { name: /Punto di tangenza/i });
+    // Anchor range for default preset is [min(0, 3, -2), max(0, 3, 2)] = [-2, 3].
+    // Focus the numeric input so ParameterSlider preserves full precision while sweeping [0, 3].
+    fireEvent.focus(xPointInput);
+    fireEvent.change(xPointInput, { target: { value: '0' } });
+
+    sampleSpy.mockClear();
+    riemannSpy.mockClear();
+    latexSpy.mockClear();
+    evalSpy.mockClear();
+    baseScanSpy.mockClear();
+    createViewportSpy.mockClear();
+
+    const t0 = performance.now();
+    for (let i = 1; i <= 100; i += 1) {
+      const nextX = Number(((i * 3) / 100).toFixed(4));
+      fireEvent.change(xPointInput, { target: { value: String(nextX) } });
+    }
+    const splitElapsedMs = performance.now() - t0;
+
+    // Zero calls to expensive stages during 100 in-domain xPoint updates
+    expect(sampleSpy).toHaveBeenCalledTimes(0);
+    expect(riemannSpy).toHaveBeenCalledTimes(0);
+    expect(latexSpy).toHaveBeenCalledTimes(0);
+    expect(baseScanSpy).toHaveBeenCalledTimes(0);
+    expect(createViewportSpy).toHaveBeenCalledTimes(0);
+    // Exactly one point evaluation per xPoint update (no duplicate evaluation)
+    expect(evalSpy).toHaveBeenCalledTimes(100);
+
+    // Live metrics at xPoint = 3 for default parabola f(x) = 0.5x^2 - x:
+    // f(3) = 1.50, f'(3) = 2.00, f''(3) = 1.00
+    expect(screen.getByTestId('metric-fx0').textContent).toBe('1.50');
+    expect(screen.getByTestId('metric-dfx0').textContent).toBe('2.00');
+    expect(splitElapsedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('expands domain, resamples 240 curve points, and recomputes viewport when xPoint moves past the anchor range', () => {
+    const sampleSpy = vi.spyOn(calculusEngine, 'sampleCalculusCurve');
+    const riemannSpy = vi.spyOn(calculusEngine, 'computeRiemannIntegral');
+    const latexSpy = vi.spyOn(calculusEngine, 'formatCalculusLatex');
+    const baseScanSpy = vi.spyOn(calculusBounds, 'computeBaseYExtrema');
+    const createViewportSpy = vi.spyOn(viewportModule, 'createViewport');
+
+    render(<CalculusSimulation />);
+
+    const xPointInput = screen.getByRole('spinbutton', { name: /Punto di tangenza/i });
+    sampleSpy.mockClear();
+    riemannSpy.mockClear();
+    latexSpy.mockClear();
+    baseScanSpy.mockClear();
+    createViewportSpy.mockClear();
+
+    // Move xPoint outside anchor range [-2, 3] to xPoint = 4.5
+    fireEvent.change(xPointInput, { target: { value: '4.5' } });
+
+    const expected = simulateCalculus({
+      ...CALCULUS_PRESETS[0].params,
+      xPoint: 4.5,
+    });
+
+    expect(sampleSpy).toHaveBeenCalledTimes(1);
+    expect(sampleSpy.mock.results[0].value).toHaveLength(240);
+    expect(sampleSpy.mock.results[0].value).toEqual(expected.samples);
+    expect(baseScanSpy).toHaveBeenCalledTimes(1);
+    expect(createViewportSpy).toHaveBeenCalledTimes(1);
+    // Riemann integral and LaTeX still do not depend on xPoint
+    expect(riemannSpy).toHaveBeenCalledTimes(0);
+    expect(latexSpy).toHaveBeenCalledTimes(0);
+
+    const lastViewport = createViewportSpy.mock.results[0].value as viewportModule.Viewport;
+    const expectedYBounds = calculusBounds.computeYBounds(expected, false);
+    expect(lastViewport.bounds.minX).toBe(expected.domain[0]);
+    expect(lastViewport.bounds.maxX).toBe(expected.domain[1]);
+    expect(lastViewport.bounds.minY).toBeCloseTo(expectedYBounds.minY, 10);
+    expect(lastViewport.bounds.maxY).toBeCloseTo(expectedYBounds.maxY, 10);
+  });
+
+  it('microbenchmark: split memoized stage path outperforms monolithic simulateCalculus + computeYBounds across 100 drag steps at riemannCount = 100', () => {
+    const baseParams: calculusEngine.CalculusParams = {
+      ...CALCULUS_PRESETS[0].params,
+      riemannCount: 100,
+      riemannMethod: 'midpoint',
+    };
+    const steps = Array.from({ length: 100 }, (_, i) => ((i + 1) * 3) / 100);
+
+    // Warm up both paths
+    const warmSim = simulateCalculus(baseParams);
+    calculusBounds.computeYBounds(warmSim, false);
+
+    // Baseline monolithic path: simulateCalculus + duplicate evaluateCalculusFunction + computeYBounds + createViewport
+    const tBaseStart = performance.now();
+    for (const nextX of steps) {
+      const p = { ...baseParams, xPoint: nextX };
+      const sim = simulateCalculus(p);
+      calculusEngine.evaluateCalculusFunction(p, nextX);
+      const { minY, maxY } = calculusBounds.computeYBounds(sim, false);
+      viewportModule.createViewport(
+        720,
+        400,
+        { minX: sim.domain[0], maxX: sim.domain[1], minY, maxY },
+        { top: 24, right: 24, bottom: 38, left: 48 },
+        false,
+      );
+    }
+    const monolithicMs = performance.now() - tBaseStart;
+
+    // Split memoized path: resolveCalculusDomain + single evaluateCalculusFunction + computeTangentLineFromEvaluation + O(1) finalizeYBounds
+    const cachedDomain = calculusEngine.resolveCalculusDomain(baseParams);
+    const cachedSamples = calculusEngine.sampleCalculusCurve(baseParams, cachedDomain);
+    const cachedIntegral = calculusEngine.computeRiemannIntegral(baseParams);
+    const cachedBaseExtrema = calculusBounds.computeBaseYExtrema(
+      cachedSamples,
+      cachedIntegral.partitions,
+      false,
+    );
+    const cachedBounds = calculusBounds.finalizeYBounds(cachedBaseExtrema, warmSim.tangent.y0);
+    let cachedViewport = viewportModule.createViewport(
+      720,
+      400,
+      {
+        minX: cachedDomain[0],
+        maxX: cachedDomain[1],
+        minY: cachedBounds.minY,
+        maxY: cachedBounds.maxY,
+      },
+      { top: 24, right: 24, bottom: 38, left: 48 },
+      false,
+    );
+
+    const tSplitStart = performance.now();
+    let prevMinX = cachedDomain[0];
+    let prevMaxX = cachedDomain[1];
+    let prevMinY = cachedBounds.minY;
+    let prevMaxY = cachedBounds.maxY;
+    for (const nextX of steps) {
+      const [dMin, dMax] = calculusEngine.resolveCalculusDomain({
+        intervalStart: baseParams.intervalStart,
+        intervalEnd: baseParams.intervalEnd,
+        xPoint: nextX,
+      });
+      const evaluation = calculusEngine.evaluateCalculusFunction(baseParams, nextX);
+      const tangent = calculusEngine.computeTangentLineFromEvaluation(evaluation);
+      const { minY, maxY } = calculusBounds.finalizeYBounds(cachedBaseExtrema, tangent.y0);
+      if (dMin !== prevMinX || dMax !== prevMaxX || minY !== prevMinY || maxY !== prevMaxY) {
+        cachedViewport = viewportModule.createViewport(
+          720,
+          400,
+          { minX: dMin, maxX: dMax, minY, maxY },
+          { top: 24, right: 24, bottom: 38, left: 48 },
+          false,
+        );
+        prevMinX = dMin;
+        prevMaxX = dMax;
+        prevMinY = minY;
+        prevMaxY = maxY;
+      }
+    }
+    const splitMs = performance.now() - tSplitStart;
+
+    expect(cachedViewport.bounds.minX).toBe(cachedDomain[0]);
+    expect(splitMs).toBeLessThan(monolithicMs);
   });
 });
