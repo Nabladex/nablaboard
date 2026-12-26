@@ -1,8 +1,85 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const renderCounts = {
+  parameterSlider: 0,
+  worksheetExportModal: 0,
+  interpolateCalls: 0,
+};
+
+vi.mock('../../components/controls/ParameterSlider', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../components/controls/ParameterSlider')>();
+  return {
+    ...actual,
+    ParameterSlider: (props: Parameters<typeof actual.ParameterSlider>[0]) => {
+      renderCounts.parameterSlider += 1;
+      return actual.ParameterSlider(props);
+    },
+  };
+});
+
+vi.mock('../../components/common/WorksheetExportModal', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../components/common/WorksheetExportModal')>();
+  return {
+    ...actual,
+    WorksheetExportModal: (props: Parameters<typeof actual.WorksheetExportModal>[0]) => {
+      renderCounts.worksheetExportModal += 1;
+      return actual.WorksheetExportModal(props);
+    },
+  };
+});
+
+vi.mock('../../components/canvas/interpolateOscillatorSample', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../components/canvas/interpolateOscillatorSample')>();
+  return {
+    ...actual,
+    interpolateOscillatorSample: (
+      ...args: Parameters<typeof actual.interpolateOscillatorSample>
+    ) => {
+      renderCounts.interpolateCalls += 1;
+      return actual.interpolateOscillatorSample(...args);
+    },
+  };
+});
+
+import { OscillatorCanvas } from '../../components/canvas';
+import { OSCILLATOR_PRESETS, simulateOscillator } from '../../engine/oscillator';
 import { OscillatorSimulation } from './OscillatorSimulation';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function createRafHarness() {
+  let nextId = 1;
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let now = 0;
+
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+    const id = nextId++;
+    callbacks.set(id, cb);
+    return id;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id: number) => {
+    callbacks.delete(id);
+  });
+
+  return {
+    step(dtMs = 16) {
+      now += dtMs;
+      const pending = Array.from(callbacks.entries());
+      callbacks.clear();
+      act(() => {
+        for (const [, cb] of pending) {
+          cb(now);
+        }
+      });
+    },
+  };
+}
 
 function parseNumber(text: string | null | undefined): number {
   if (!text) {
@@ -80,5 +157,74 @@ describe('OscillatorSimulation', () => {
     fireEvent.click(timeTab);
     expect(timeTab).toHaveAttribute('aria-selected', 'true');
     expect(phaseTab).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('does not re-render static controls and calls interpolateOscillatorSample once per frame across 60 playback frames', () => {
+    const raf = createRafHarness();
+    render(<OscillatorSimulation />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Avvia simulazione' }));
+    // First tick initializes the frame timestamp anchor
+    raf.step(16);
+
+    const sliderBefore = renderCounts.parameterSlider;
+    const modalBefore = renderCounts.worksheetExportModal;
+    const interpolateBefore = renderCounts.interpolateCalls;
+
+    for (let i = 0; i < 60; i++) {
+      raf.step(16);
+    }
+
+    expect(screen.getByTestId('playback-time').textContent).not.toContain('0.00s /');
+    expect(renderCounts.parameterSlider - sliderBefore).toBe(0);
+    expect(renderCounts.worksheetExportModal - modalBefore).toBe(0);
+    expect(renderCounts.interpolateCalls - interpolateBefore).toBe(60);
+  });
+
+  it('pauses and resets playback time to zero when parameters or presets change', () => {
+    const raf = createRafHarness();
+    render(<OscillatorSimulation />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Avvia simulazione' }));
+    raf.step(16);
+    raf.step(200);
+    expect(screen.getByTestId('playback-time').textContent).toContain('0.20s');
+    expect(screen.getByRole('button', { name: 'Metti in pausa' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Smorzamento critico/i }));
+    expect(screen.getByTestId('playback-time').textContent).toContain('0.00s');
+    expect(screen.getByRole('button', { name: 'Avvia simulazione' })).toBeInTheDocument();
+
+    const scrubber = screen.getByRole('slider', { name: 'Tempo simulazione' });
+    fireEvent.change(scrubber, { target: { value: '2.0' } });
+    expect(screen.getByTestId('playback-time').textContent).toContain('2.00s');
+
+    const massSlider = screen.getByRole('slider', { name: /Massa/i });
+    fireEvent.change(massSlider, { target: { value: '2' } });
+    expect(screen.getByTestId('playback-time').textContent).toContain('0.00s');
+  });
+
+  it('falls back to interpolateOscillatorSample when OscillatorCanvas is rendered standalone without currentSample', () => {
+    const preset = OSCILLATOR_PRESETS[0];
+    const sim = simulateOscillator(preset.params);
+    const interpolateBefore = renderCounts.interpolateCalls;
+
+    render(
+      <OscillatorCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={0.5}
+        duration={preset.params.duration}
+        mass={preset.params.mass}
+        stiffness={preset.params.stiffness}
+        damping={preset.params.damping}
+        x0={preset.params.x0}
+        v0={preset.params.v0}
+        viewMode="time"
+        theme="paper"
+      />,
+    );
+
+    expect(renderCounts.interpolateCalls - interpolateBefore).toBe(1);
   });
 });
