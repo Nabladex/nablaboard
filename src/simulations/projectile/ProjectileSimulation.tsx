@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Activity,
   Compass,
@@ -18,11 +18,10 @@ import {
 } from '../../engine/projectile';
 import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
-import { ProjectileCanvas } from '../../components/canvas/ProjectileCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
 import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
-import { PlaybackBar, type PlaybackRate } from '../../components/controls/PlaybackBar';
+import { ProjectilePlaybackStage } from './ProjectilePlaybackStage';
 import {
   buildProjectileWorksheet,
   type WorksheetMetadata,
@@ -132,12 +131,8 @@ export function ProjectileSimulation() {
   const [showPeakMarker, setShowPeakMarker] = useState(true);
   const [showIdealTrajectory, setShowIdealTrajectory] = useState(true);
 
-  const [currentTime, setCurrentTime] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
+  const [resetVersion, setResetVersion] = useState(0);
   const [isExportOpen, setIsExportOpen] = useState(false);
-
-  const lastFrameRef = useRef<number | null>(null);
 
   const buildWorksheet = useCallback(
     (overrides: Partial<WorksheetMetadata>) => buildProjectileWorksheet(params, overrides),
@@ -159,58 +154,13 @@ export function ProjectileSimulation() {
 
   const duration = simulation.metrics.flightTime;
 
-  // Keep currentTime inside valid bounds when parameters change
-  useEffect(() => {
-    setCurrentTime((prev) => Math.min(prev, duration));
-  }, [duration]);
-
-  // Smooth animation loop synced via requestAnimationFrame
-  useEffect(() => {
-    if (!isPlaying || duration <= 0) {
-      lastFrameRef.current = null;
-      return;
-    }
-
-    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
-      return;
-    }
-
-    let rafId = 0;
-
-    const tick = (timestamp: number) => {
-      if (lastFrameRef.current === null) {
-        lastFrameRef.current = timestamp;
-      }
-      const deltaSeconds = (timestamp - lastFrameRef.current) / 1000;
-      lastFrameRef.current = timestamp;
-
-      setCurrentTime((prev) => {
-        const next = prev + deltaSeconds * playbackRate;
-        if (next >= duration) {
-          setIsPlaying(false);
-          return duration;
-        }
-        return next;
-      });
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      lastFrameRef.current = null;
-    };
-  }, [isPlaying, duration, playbackRate]);
-
   const handleParamChange = useCallback((id: ProjectileParamKey, nextValue: number) => {
     setActivePresetId(null);
     setParams((prev) => ({
       ...prev,
       [id]: nextValue,
     }));
-    setIsPlaying(false);
-    setCurrentTime(0);
+    setResetVersion((prev) => prev + 1);
   }, []);
 
   const handleSelectPreset = useCallback((presetId: string) => {
@@ -220,34 +170,8 @@ export function ProjectileSimulation() {
     }
     setActivePresetId(preset.id);
     setParams({ ...preset.params });
-    setIsPlaying(false);
-    setCurrentTime(0);
+    setResetVersion((prev) => prev + 1);
   }, []);
-
-  const handleTogglePlay = useCallback(() => {
-    if (duration <= 0) {
-      return;
-    }
-    setIsPlaying((prev) => {
-      if (!prev && currentTime >= duration - 1e-4) {
-        setCurrentTime(0);
-      }
-      return !prev;
-    });
-  }, [duration, currentTime]);
-
-  const handleReset = useCallback(() => {
-    setIsPlaying(false);
-    setCurrentTime(0);
-  }, []);
-
-  const handleSeek = useCallback(
-    (time: number) => {
-      setIsPlaying(false);
-      setCurrentTime(Math.min(Math.max(0, time), duration));
-    },
-    [duration],
-  );
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
@@ -346,30 +270,18 @@ export function ProjectileSimulation() {
           </div>
         </div>
 
-        {/* Interactive Canvas */}
-        <ProjectileCanvas
+        <ProjectilePlaybackStage
           samples={simulation.samples}
           idealSamples={idealSamples}
           metrics={simulation.metrics}
-          currentTime={currentTime}
+          duration={duration}
           y0={params.y0}
           dragCoeff={params.dragCoeff}
           theme={theme}
           showVelocityVectors={showVelocityVectors}
           showPeakMarker={showPeakMarker}
           showIdealTrajectory={showIdealTrajectory}
-        />
-
-        {/* Playback Controls */}
-        <PlaybackBar
-          currentTime={currentTime}
-          duration={duration}
-          isPlaying={isPlaying}
-          playbackRate={playbackRate}
-          onTogglePlay={handleTogglePlay}
-          onReset={handleReset}
-          onSeek={handleSeek}
-          onPlaybackRateChange={setPlaybackRate}
+          resetVersion={resetVersion}
         />
 
         {/* Live Metrics & Formulas Card */}

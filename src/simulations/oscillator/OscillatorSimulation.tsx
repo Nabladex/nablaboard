@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Activity,
   Compass,
@@ -19,16 +19,11 @@ import {
 } from '../../engine/oscillator';
 import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
-import {
-  EnergyBarPanel,
-  OscillatorCanvas,
-  interpolateOscillatorSample,
-  type OscillatorViewMode,
-} from '../../components/canvas';
+import { type OscillatorViewMode } from '../../components/canvas';
 import { MathFormula } from '../../components/common/MathFormula';
 import { WorksheetExportModal } from '../../components/common/WorksheetExportModal';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
-import { PlaybackBar, type PlaybackRate } from '../../components/controls/PlaybackBar';
+import { OscillatorPlaybackStage } from './OscillatorPlaybackStage';
 import {
   buildOscillatorWorksheet,
   type WorksheetMetadata,
@@ -137,12 +132,8 @@ export function OscillatorSimulation() {
   const [showVelocityVector, setShowVelocityVector] = useState(true);
   const [showEnvelope, setShowEnvelope] = useState(true);
 
-  const [currentTime, setCurrentTime] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
+  const [resetVersion, setResetVersion] = useState(0);
   const [isExportOpen, setIsExportOpen] = useState(false);
-
-  const lastFrameRef = useRef<number | null>(null);
 
   const buildWorksheet = useCallback(
     (overrides: Partial<WorksheetMetadata>) => buildOscillatorWorksheet(params, overrides),
@@ -152,63 +143,13 @@ export function OscillatorSimulation() {
   const simulation = useMemo(() => simulateOscillator(params), [params]);
   const duration = params.duration;
 
-  const currentSample = useMemo(
-    () => interpolateOscillatorSample(simulation.samples, currentTime),
-    [simulation.samples, currentTime],
-  );
-
-  // Keep currentTime within bounds when duration changes
-  useEffect(() => {
-    setCurrentTime((prev) => Math.min(prev, duration));
-  }, [duration]);
-
-  // Smooth animation loop synced via requestAnimationFrame
-  useEffect(() => {
-    if (!isPlaying || duration <= 0) {
-      lastFrameRef.current = null;
-      return;
-    }
-
-    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
-      return;
-    }
-
-    let rafId = 0;
-
-    const tick = (timestamp: number) => {
-      if (lastFrameRef.current === null) {
-        lastFrameRef.current = timestamp;
-      }
-      const deltaSeconds = (timestamp - lastFrameRef.current) / 1000;
-      lastFrameRef.current = timestamp;
-
-      setCurrentTime((prev) => {
-        const next = prev + deltaSeconds * playbackRate;
-        if (next >= duration) {
-          setIsPlaying(false);
-          return duration;
-        }
-        return next;
-      });
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      lastFrameRef.current = null;
-    };
-  }, [isPlaying, duration, playbackRate]);
-
   const handleParamChange = useCallback((id: OscillatorParamKey, nextValue: number) => {
     setActivePresetId(null);
     setParams((prev) => ({
       ...prev,
       [id]: nextValue,
     }));
-    setIsPlaying(false);
-    setCurrentTime(0);
+    setResetVersion((prev) => prev + 1);
   }, []);
 
   const handleSelectPreset = useCallback((presetId: string) => {
@@ -218,34 +159,8 @@ export function OscillatorSimulation() {
     }
     setActivePresetId(preset.id);
     setParams({ ...preset.params });
-    setIsPlaying(false);
-    setCurrentTime(0);
+    setResetVersion((prev) => prev + 1);
   }, []);
-
-  const handleTogglePlay = useCallback(() => {
-    if (duration <= 0) {
-      return;
-    }
-    setIsPlaying((prev) => {
-      if (!prev && currentTime >= duration - 1e-4) {
-        setCurrentTime(0);
-      }
-      return !prev;
-    });
-  }, [duration, currentTime]);
-
-  const handleReset = useCallback(() => {
-    setIsPlaying(false);
-    setCurrentTime(0);
-  }, []);
-
-  const handleSeek = useCallback(
-    (time: number) => {
-      setIsPlaying(false);
-      setCurrentTime(Math.min(Math.max(0, time), duration));
-    },
-    [duration],
-  );
 
   const regimeLabel = REGIME_LABELS[simulation.metrics.regime];
   const isCriticalOrOver =
@@ -401,11 +316,9 @@ export function OscillatorSimulation() {
           </div>
         </div>
 
-        {/* Interactive Canvas */}
-        <OscillatorCanvas
+        <OscillatorPlaybackStage
           samples={simulation.samples}
           metrics={simulation.metrics}
-          currentTime={currentTime}
           duration={duration}
           mass={params.mass}
           stiffness={params.stiffness}
@@ -416,26 +329,7 @@ export function OscillatorSimulation() {
           theme={theme}
           showVelocityVector={showVelocityVector}
           showEnvelope={showEnvelope}
-        />
-
-        {/* Energy Balance Panel */}
-        <EnergyBarPanel
-          kineticEnergy={currentSample?.kineticEnergy ?? 0}
-          potentialEnergy={currentSample?.potentialEnergy ?? 0}
-          dissipatedEnergy={currentSample?.dissipatedEnergy ?? 0}
-          initialEnergy={simulation.metrics.initialEnergy}
-        />
-
-        {/* Playback Controls */}
-        <PlaybackBar
-          currentTime={currentTime}
-          duration={duration}
-          isPlaying={isPlaying}
-          playbackRate={playbackRate}
-          onTogglePlay={handleTogglePlay}
-          onReset={handleReset}
-          onSeek={handleSeek}
-          onPlaybackRateChange={setPlaybackRate}
+          resetVersion={resetVersion}
         />
 
         {/* Live Metrics & Formulas Card */}

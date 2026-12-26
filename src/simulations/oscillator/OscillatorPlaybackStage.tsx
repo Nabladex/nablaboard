@@ -1,0 +1,91 @@
+import { useMemo } from 'react';
+import type { OscillatorMetrics, OscillatorSample } from '../../engine/oscillator';
+import type { ThemeMode } from '../../store/useAppStore';
+import {
+  EnergyBarPanel,
+  OscillatorCanvas,
+  interpolateOscillatorSample,
+  type OscillatorViewMode,
+} from '../../components/canvas';
+import { PlaybackBar } from '../../components/controls/PlaybackBar';
+import { useSimulationPlayback } from '../../hooks/useSimulationPlayback';
+
+export interface OscillatorPlaybackStageProps {
+  samples: readonly OscillatorSample[];
+  metrics: OscillatorMetrics;
+  duration: number;
+  mass: number;
+  stiffness: number;
+  damping: number;
+  x0: number;
+  v0: number;
+  viewMode: OscillatorViewMode;
+  theme: ThemeMode;
+  showVelocityVector: boolean;
+  showEnvelope: boolean;
+  resetVersion: number;
+}
+
+export function OscillatorPlaybackStage({
+  samples,
+  metrics,
+  duration,
+  mass,
+  stiffness,
+  damping,
+  x0,
+  v0,
+  viewMode,
+  theme,
+  showVelocityVector,
+  showEnvelope,
+  resetVersion,
+}: OscillatorPlaybackStageProps) {
+  const { currentTime, isPlaying, playbackRate, togglePlay, reset, seek, setPlaybackRate } =
+    useSimulationPlayback({
+      duration,
+      resetKey: resetVersion,
+    });
+
+  const currentSample = useMemo(
+    () => interpolateOscillatorSample(samples, currentTime),
+    [samples, currentTime],
+  );
+
+  return (
+    <>
+      {/* Interactive Canvas */}
+      <OscillatorCanvas
+        samples={samples}
+        metrics={metrics}
+        currentTime={currentTime}
+        currentSample={currentSample}
+        duration={duration}
+        mass={mass}
+        stiffness={stiffness}
+        damping={damping}
+        x0={x0}
+        v0={v0}
+        viewMode={viewMode}
+        theme={theme}
+        showVelocityVector={showVelocityVector}
+        showEnvelope={showEnvelope}
+      />
+
+      {/* Energy Balance Panel */}
+      <EnergyBarPanel currentSample={currentSample} initialEnergy={metrics.initialEnergy} />
+
+      {/* Playback Controls */}
+      <PlaybackBar
+        currentTime={currentTime}
+        duration={duration}
+        isPlaying={isPlaying}
+        playbackRate={playbackRate}
+        onTogglePlay={togglePlay}
+        onReset={reset}
+        onSeek={seek}
+        onPlaybackRateChange={setPlaybackRate}
+      />
+    </>
+  );
+}

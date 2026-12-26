@@ -1,10 +1,12 @@
 import { Zap } from 'lucide-react';
+import type { OscillatorSample } from '../../engine/oscillator';
 import { MathFormula } from '../common/MathFormula';
 
 export interface EnergyBarPanelProps {
-  kineticEnergy: number;
-  potentialEnergy: number;
-  dissipatedEnergy: number;
+  currentSample?: OscillatorSample | null;
+  kineticEnergy?: number;
+  potentialEnergy?: number;
+  dissipatedEnergy?: number;
   initialEnergy: number;
 }
 
@@ -56,15 +58,22 @@ function EnergyRow({ label, symbolLatex, value, ratio, barColor, testId }: BarRo
 }
 
 export function EnergyBarPanel({
+  currentSample,
   kineticEnergy,
   potentialEnergy,
   dissipatedEnergy,
   initialEnergy,
 }: EnergyBarPanelProps) {
+  const resolvedKinetic = currentSample ? currentSample.kineticEnergy : (kineticEnergy ?? 0);
+  const resolvedPotential = currentSample ? currentSample.potentialEnergy : (potentialEnergy ?? 0);
+  const resolvedDissipated = currentSample
+    ? currentSample.dissipatedEnergy
+    : (dissipatedEnergy ?? 0);
+
   const denom = initialEnergy > 1e-9 ? initialEnergy : 1;
-  const ekRatio = initialEnergy > 1e-9 ? kineticEnergy / denom : 0;
-  const epRatio = initialEnergy > 1e-9 ? potentialEnergy / denom : 0;
-  const edissRatio = initialEnergy > 1e-9 ? dissipatedEnergy / denom : 0;
+  const ekRatio = initialEnergy > 1e-9 ? resolvedKinetic / denom : 0;
+  const epRatio = initialEnergy > 1e-9 ? resolvedPotential / denom : 0;
+  const edissRatio = initialEnergy > 1e-9 ? resolvedDissipated / denom : 0;
 
   return (
     <section
@@ -100,7 +109,7 @@ export function EnergyBarPanel({
         <EnergyRow
           label="Cinetica"
           symbolLatex="E_k"
-          value={kineticEnergy}
+          value={resolvedKinetic}
           ratio={ekRatio}
           barColor="var(--nb-accent-secondary)"
           testId="energy-kinetic"
@@ -108,7 +117,7 @@ export function EnergyBarPanel({
         <EnergyRow
           label="Potenziale"
           symbolLatex="E_p"
-          value={potentialEnergy}
+          value={resolvedPotential}
           ratio={epRatio}
           barColor="var(--nb-accent)"
           testId="energy-potential"
@@ -116,7 +125,7 @@ export function EnergyBarPanel({
         <EnergyRow
           label="Dissipata"
           symbolLatex="E_{\text{diss}}"
-          value={dissipatedEnergy}
+          value={resolvedDissipated}
           ratio={edissRatio}
           barColor="var(--nb-text-muted)"
           testId="energy-dissipated"
