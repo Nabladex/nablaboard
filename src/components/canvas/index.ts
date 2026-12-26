@@ -16,6 +16,8 @@ export {
   createViewport,
   resolveMargins,
   worldToCanvas,
+  worldToCanvasX,
+  worldToCanvasY,
   type ScreenPoint,
   type Viewport,
   type ViewportBounds,

@@ -1,0 +1,554 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const helperCounts = {
+  findPeakSample: 0,
+  computeMaxSpeed: 0,
+};
+
+vi.mock('./trajectoryBuffers', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./trajectoryBuffers')>();
+  return {
+    ...actual,
+    findPeakSample: (...args: Parameters<typeof actual.findPeakSample>) => {
+      helperCounts.findPeakSample += 1;
+      return actual.findPeakSample(...args);
+    },
+    computeMaxSpeed: (...args: Parameters<typeof actual.computeMaxSpeed>) => {
+      helperCounts.computeMaxSpeed += 1;
+      return actual.computeMaxSpeed(...args);
+    },
+  };
+});
+
+import { simulateOscillator } from '../../engine/oscillator';
+import { sampleIdealTrajectory, simulateProjectile } from '../../engine/projectile';
+import { OscillatorCanvas } from './OscillatorCanvas';
+import { ProjectileCanvas } from './ProjectileCanvas';
+import {
+  findLastSampleIndexAtOrBefore,
+  projectOscillatorPhaseSamples,
+  projectOscillatorTimeSamples,
+  projectProjectileSamples,
+} from './trajectoryBuffers';
+import { createViewport, worldToCanvas } from './viewport';
+
+interface SpyContext {
+  clearRect: ReturnType<typeof vi.fn>;
+  stroke: ReturnType<typeof vi.fn>;
+  setTransform: ReturnType<typeof vi.fn>;
+}
+
+function createPerCanvasContextMock() {
+  const contexts = new WeakMap<HTMLCanvasElement, SpyContext>();
+
+  const getSpyFor = (canvas: HTMLCanvasElement): SpyContext => {
+    const existing = contexts.get(canvas);
+    if (existing) {
+      return existing;
+    }
+    const spyCtx: SpyContext = {
+      clearRect: vi.fn(),
+      stroke: vi.fn(),
+      setTransform: vi.fn(),
+    };
+    contexts.set(canvas, spyCtx);
+    return spyCtx;
+  };
+
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    const spyCtx = getSpyFor(this);
+    const base: Record<string, unknown> = {
+      clearRect: spyCtx.clearRect,
+      stroke: spyCtx.stroke,
+      setTransform: spyCtx.setTransform,
+      measureText: vi.fn(() => ({ width: 24 })),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    };
+    return new Proxy(base, {
+      get(target, prop: string) {
+        if (!(prop in target)) {
+          target[prop] = vi.fn();
+        }
+        return target[prop];
+      },
+    }) as unknown as CanvasRenderingContext2D;
+  });
+
+  return { getSpyFor };
+}
+
+function installResizeObserverMock() {
+  let callback: ResizeObserverCallback | null = null;
+  class MockResizeObserver implements ResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      callback = cb;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const original = window.ResizeObserver;
+  window.ResizeObserver = MockResizeObserver;
+
+  return {
+    trigger(width: number, height: number) {
+      if (!callback) return;
+      act(() => {
+        callback!(
+          [
+            {
+              contentRect: { width, height } as DOMRectReadOnly,
+            } as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+    },
+    restore() {
+      window.ResizeObserver = original;
+    },
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('trajectoryBuffers helpers', () => {
+  it('finds the last sample index at or before target time via binary search', () => {
+    const samples = [{ t: 0 }, { t: 0.25 }, { t: 0.5 }, { t: 0.75 }, { t: 1.0 }];
+    expect(findLastSampleIndexAtOrBefore([], 0.5)).toBe(-1);
+    expect(findLastSampleIndexAtOrBefore(samples, -0.1)).toBe(-1);
+    expect(findLastSampleIndexAtOrBefore(samples, 0)).toBe(0);
+    expect(findLastSampleIndexAtOrBefore(samples, 0.24)).toBe(0);
+    expect(findLastSampleIndexAtOrBefore(samples, 0.25)).toBe(1);
+    expect(findLastSampleIndexAtOrBefore(samples, 0.6)).toBe(2);
+    expect(findLastSampleIndexAtOrBefore(samples, 1.0)).toBe(4);
+    expect(findLastSampleIndexAtOrBefore(samples, 5.0)).toBe(4);
+  });
+
+  it('projects projectile and oscillator samples into flat Float32Arrays matching worldToCanvas', () => {
+    const vp = createViewport(800, 400, { minX: -5, maxX: 50, minY: -10, maxY: 25 }, undefined, false);
+    const projSim = simulateProjectile(
+      { v0: 20, angleDeg: 45, y0: 2, gravity: 9.81, dragCoeff: 0 },
+      { dt: 0.1, maxSteps: 50 },
+    );
+    const projBuf = projectProjectileSamples(projSim.samples, vp);
+    expect(projBuf.length).toBe(projSim.samples.length * 2);
+    for (let i = 0; i < projSim.samples.length; i++) {
+      const expected = worldToCanvas(vp, projSim.samples[i].x, projSim.samples[i].y);
+      expect(projBuf[i * 2]).toBeCloseTo(expected.px, 3);
+      expect(projBuf[i * 2 + 1]).toBeCloseTo(expected.py, 3);
+    }
+
+    const oscSim = simulateOscillator(
+      { mass: 1, stiffness: 10, damping: 0.2, x0: 1, v0: 0, duration: 2 },
+      { dt: 0.1, maxSteps: 30 },
+    );
+    const timeBuf = projectOscillatorTimeSamples(oscSim.samples, vp);
+    const phaseBuf = projectOscillatorPhaseSamples(oscSim.samples, vp);
+    for (let i = 0; i < oscSim.samples.length; i++) {
+      const expectedTime = worldToCanvas(vp, oscSim.samples[i].t, oscSim.samples[i].x);
+      expect(timeBuf[i * 2]).toBeCloseTo(expectedTime.px, 3);
+      expect(timeBuf[i * 2 + 1]).toBeCloseTo(expectedTime.py, 3);
+
+      const expectedPhase = worldToCanvas(vp, oscSim.samples[i].x, oscSim.samples[i].v);
+      expect(phaseBuf[i * 2]).toBeCloseTo(expectedPhase.px, 3);
+      expect(phaseBuf[i * 2 + 1]).toBeCloseTo(expectedPhase.py, 3);
+    }
+  });
+});
+
+describe('ProjectileCanvas layered rendering', () => {
+  it('skips static layer redraws, getComputedStyle, findPeakSample, and samples.reduce during currentTime updates on 20,000 samples', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle');
+
+    const params = { v0: 45, angleDeg: 45, y0: 5, gravity: 9.81, dragCoeff: 0.02 };
+    const initial = simulateProjectile(params);
+    const sim = simulateProjectile(params, {
+      dt: initial.metrics.flightTime / 19_999,
+      maxSteps: 20_000,
+    });
+    expect(sim.samples.length).toBeGreaterThanOrEqual(20_000);
+    const idealSamples = sampleIdealTrajectory({ ...params, dragCoeff: 0 }, 120);
+    const reduceSpy = vi.spyOn(sim.samples, 'reduce');
+
+    const { container, rerender } = render(
+      <ProjectileCanvas
+        samples={sim.samples}
+        idealSamples={idealSamples}
+        metrics={sim.metrics}
+        currentTime={0}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        showVelocityVectors
+        showPeakMarker
+        showIdealTrajectory
+      />,
+    );
+
+    // Accessibility: single role="img" canvas, auxiliary static canvas is aria-hidden
+    const canvases = container.querySelectorAll('canvas');
+    expect(canvases.length).toBe(2);
+    const [staticCanvas, dynamicCanvas] = Array.from(canvases);
+    expect(staticCanvas).toHaveAttribute('aria-hidden', 'true');
+    expect(staticCanvas).not.toHaveAttribute('role');
+    expect(
+      screen.getByRole('img', {
+        name: 'Grafico interattivo della traiettoria del moto parabolico',
+      }),
+    ).toBe(dynamicCanvas);
+
+    const staticSpy = getSpyFor(staticCanvas);
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+
+    const computedStyleBefore = getComputedStyleSpy.mock.calls.length;
+    const peakCallsBefore = helperCounts.findPeakSample;
+    const maxSpeedCallsBefore = helperCounts.computeMaxSpeed;
+    const reduceCallsBefore = reduceSpy.mock.calls.length;
+
+    // Advance currentTime across 20 playback ticks
+    for (let i = 1; i <= 20; i++) {
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          idealSamples={idealSamples}
+          metrics={sim.metrics}
+          currentTime={(i / 20) * sim.metrics.flightTime}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors
+          showPeakMarker
+          showIdealTrajectory
+        />,
+      );
+    }
+
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(21);
+    expect(getComputedStyleSpy.mock.calls.length - computedStyleBefore).toBe(0);
+    expect(helperCounts.findPeakSample - peakCallsBefore).toBe(0);
+    expect(helperCounts.computeMaxSpeed - maxSpeedCallsBefore).toBe(0);
+    expect(reduceSpy.mock.calls.length - reduceCallsBefore).toBe(0);
+  });
+
+  it('invalidates and redraws the static layer on theme, resize, parameter, and toggle changes while syncing DPR dimensions', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const resizeMock = installResizeObserverMock();
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const params = { v0: 25, angleDeg: 45, y0: 2, gravity: 9.81, dragCoeff: 0.02 };
+      const sim = simulateProjectile(params);
+      const idealSamples = sampleIdealTrajectory({ ...params, dragCoeff: 0 }, 60);
+
+      const { container, rerender } = render(
+        <ProjectileCanvas
+          samples={sim.samples}
+          idealSamples={idealSamples}
+          metrics={sim.metrics}
+          currentTime={0.5}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors
+          showPeakMarker
+          showIdealTrajectory
+        />,
+      );
+
+      const [staticCanvas, dynamicCanvas] = Array.from(container.querySelectorAll('canvas'));
+      const staticSpy = getSpyFor(staticCanvas);
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+      expect(staticCanvas.width).toBe(dynamicCanvas.width);
+      expect(staticCanvas.height).toBe(dynamicCanvas.height);
+
+      // Theme change invalidates static layer
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          idealSamples={idealSamples}
+          metrics={sim.metrics}
+          currentTime={0.5}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="chalkboard"
+          showVelocityVectors
+          showPeakMarker
+          showIdealTrajectory
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(2);
+
+      // Toggle showPeakMarker invalidates static layer
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          idealSamples={idealSamples}
+          metrics={sim.metrics}
+          currentTime={0.5}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="chalkboard"
+          showVelocityVectors
+          showPeakMarker={false}
+          showIdealTrajectory
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(3);
+
+      // Toggle showIdealTrajectory invalidates static layer
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          idealSamples={idealSamples}
+          metrics={sim.metrics}
+          currentTime={0.5}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="chalkboard"
+          showVelocityVectors
+          showPeakMarker={false}
+          showIdealTrajectory={false}
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(4);
+
+      // Resize invalidates static layer and keeps both canvases synced at DPR=2
+      resizeMock.trigger(900, 500);
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(5);
+      expect(staticCanvas.width).toBe(1800);
+      expect(staticCanvas.height).toBe(1000);
+      expect(dynamicCanvas.width).toBe(1800);
+      expect(dynamicCanvas.height).toBe(1000);
+    } finally {
+      resizeMock.restore();
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
+  });
+});
+
+describe('OscillatorCanvas layered rendering', () => {
+  it('skips static layer redraws and getComputedStyle during currentTime updates in both time and phase modes on 20,000 samples', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle');
+
+    const params = { mass: 1, stiffness: 16, damping: 0.4, x0: 1.5, v0: 0, duration: 20 };
+    const sim = simulateOscillator(params, {
+      dt: params.duration / 19_999,
+      maxSteps: 20_000,
+    });
+    expect(sim.samples.length).toBeGreaterThanOrEqual(20_000);
+
+    const { container, rerender } = render(
+      <OscillatorCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={0}
+        currentSample={sim.samples[0]}
+        duration={params.duration}
+        mass={params.mass}
+        stiffness={params.stiffness}
+        damping={params.damping}
+        x0={params.x0}
+        v0={params.v0}
+        viewMode="time"
+        theme="paper"
+        showVelocityVector
+        showEnvelope
+      />,
+    );
+
+    const canvases = container.querySelectorAll('canvas');
+    expect(canvases.length).toBe(2);
+    const [staticCanvas, dynamicCanvas] = Array.from(canvases);
+    expect(staticCanvas).toHaveAttribute('aria-hidden', 'true');
+    expect(staticCanvas).not.toHaveAttribute('role');
+    expect(
+      screen.getByRole('img', {
+        name: /Animazione massa-molla e grafico dello spostamento x\(t\)/i,
+      }),
+    ).toBe(dynamicCanvas);
+
+    const staticSpy = getSpyFor(staticCanvas);
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+
+    // Time mode playback ticks
+    const computedStyleBeforeTime = getComputedStyleSpy.mock.calls.length;
+    for (let i = 1; i <= 15; i++) {
+      const sample = sim.samples[Math.floor((i / 15) * (sim.samples.length - 1))];
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sample.t}
+          currentSample={sample}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="time"
+          theme="paper"
+          showVelocityVector
+          showEnvelope
+        />,
+      );
+    }
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(16);
+    expect(getComputedStyleSpy.mock.calls.length - computedStyleBeforeTime).toBe(0);
+
+    // Switch to phase mode -> static layer redraws once
+    rerender(
+      <OscillatorCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={sim.samples[0].t}
+        currentSample={sim.samples[0]}
+        duration={params.duration}
+        mass={params.mass}
+        stiffness={params.stiffness}
+        damping={params.damping}
+        x0={params.x0}
+        v0={params.v0}
+        viewMode="phase"
+        theme="paper"
+        showVelocityVector
+        showEnvelope
+      />,
+    );
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(2);
+
+    // Phase mode playback ticks -> zero static redraws, zero getComputedStyle calls
+    const computedStyleBeforePhase = getComputedStyleSpy.mock.calls.length;
+    const dynamicBeforePhase = dynamicSpy.clearRect.mock.calls.length;
+    for (let i = 1; i <= 15; i++) {
+      const sample = sim.samples[Math.floor((i / 15) * (sim.samples.length - 1))];
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sample.t}
+          currentSample={sample}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector
+          showEnvelope
+        />,
+      );
+    }
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(2);
+    expect(dynamicSpy.clearRect.mock.calls.length - dynamicBeforePhase).toBe(15);
+    expect(getComputedStyleSpy.mock.calls.length - computedStyleBeforePhase).toBe(0);
+  });
+
+  it('invalidates the static layer on theme, showEnvelope, and resize changes while synchronizing DPR', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const resizeMock = installResizeObserverMock();
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const params = { mass: 1, stiffness: 16, damping: 0.4, x0: 1.5, v0: 0, duration: 10 };
+      const sim = simulateOscillator(params);
+
+      const { container, rerender } = render(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={0}
+          currentSample={sim.samples[0]}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="time"
+          theme="paper"
+          showVelocityVector
+          showEnvelope
+        />,
+      );
+
+      const [staticCanvas, dynamicCanvas] = Array.from(container.querySelectorAll('canvas'));
+      const staticSpy = getSpyFor(staticCanvas);
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+
+      // Toggle showEnvelope
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={0}
+          currentSample={sim.samples[0]}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="time"
+          theme="paper"
+          showVelocityVector
+          showEnvelope={false}
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(2);
+
+      // Switch theme
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={0}
+          currentSample={sim.samples[0]}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="time"
+          theme="chalkboard"
+          showVelocityVector
+          showEnvelope={false}
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(3);
+
+      // Resize synchronizes both layers at DPR=2
+      resizeMock.trigger(820, 460);
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(4);
+      expect(staticCanvas.width).toBe(1640);
+      expect(staticCanvas.height).toBe(920);
+      expect(dynamicCanvas.width).toBe(1640);
+      expect(dynamicCanvas.height).toBe(920);
+    } finally {
+      resizeMock.restore();
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
+  });
+});
