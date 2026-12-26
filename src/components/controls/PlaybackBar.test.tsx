@@ -72,3 +72,47 @@ describe('PlaybackBar speed radiogroup keyboard navigation', () => {
     expect(double).toHaveAttribute('aria-checked', 'true');
   });
 });
+
+describe('PlaybackBar Play/Pausa accessible name (WCAG 2.5.3)', () => {
+  it('exposes accessible name starting with "Play" when paused without overriding aria-label', () => {
+    render(
+      <PlaybackBar
+        currentTime={0}
+        duration={10}
+        isPlaying={false}
+        playbackRate={1}
+        onTogglePlay={vi.fn()}
+        onReset={vi.fn()}
+        onSeek={vi.fn()}
+        onPlaybackRateChange={vi.fn()}
+      />,
+    );
+
+    const playButton = screen.getByRole('button', { name: /^Play\b/ });
+    expect(playButton).not.toHaveAttribute('aria-label');
+    expect(playButton).toHaveAccessibleName('Play simulazione');
+    const icon = playButton.querySelector('svg');
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('exposes accessible name starting with "Pausa" when playing without overriding aria-label', () => {
+    render(
+      <PlaybackBar
+        currentTime={2}
+        duration={10}
+        isPlaying={true}
+        playbackRate={1}
+        onTogglePlay={vi.fn()}
+        onReset={vi.fn()}
+        onSeek={vi.fn()}
+        onPlaybackRateChange={vi.fn()}
+      />,
+    );
+
+    const pauseButton = screen.getByRole('button', { name: /^Pausa\b/ });
+    expect(pauseButton).not.toHaveAttribute('aria-label');
+    expect(pauseButton).toHaveAccessibleName('Pausa simulazione');
+    const icon = pauseButton.querySelector('svg');
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+  });
+});
