@@ -1,6 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectileMetrics, ProjectileSample } from '../../engine/projectile';
 import type { ThemeMode } from '../../store/useAppStore';
+import {
+  AccessibleCanvasSummary,
+  buildProjectileCanvasSummary,
+} from './AccessibleCanvasSummary';
 import {
   computeNiceTicks,
   computeWorldBounds,
@@ -31,6 +35,7 @@ export interface ProjectileCanvasProps {
   showVelocityVectors?: boolean;
   showPeakMarker?: boolean;
   showIdealTrajectory?: boolean;
+  isPlaying?: boolean;
   className?: string;
 }
 
@@ -272,8 +277,10 @@ export function ProjectileCanvas({
   showVelocityVectors = true,
   showPeakMarker = true,
   showIdealTrajectory = true,
+  isPlaying = false,
   className = '',
 }: ProjectileCanvasProps) {
+  const summaryId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -342,6 +349,15 @@ export function ProjectileCanvas({
 
   const peakSample = useMemo(() => findPeakSample(samples), [samples]);
   const maxSpeed = useMemo(() => computeMaxSpeed(samples), [samples]);
+  const currentSample = useMemo(
+    () => interpolateSample(samples, currentTime),
+    [samples, currentTime],
+  );
+  const summaryText = useMemo(
+    () => buildProjectileCanvasSummary({ metrics, dragCoeff, currentSample }),
+    [metrics, dragCoeff, currentSample],
+  );
+  const summaryFlushKey = `${metrics.range}:${metrics.maxHeight}:${metrics.flightTime}:${metrics.impactSpeed}:${dragCoeff}:${y0}`;
 
   const projectedSamples = useMemo(
     () => projectProjectileSamples(samples, viewport),
@@ -492,7 +508,6 @@ export function ProjectileCanvas({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
 
-    const currentSample = interpolateSample(samples, currentTime);
     if (!currentSample) {
       return;
     }
@@ -564,6 +579,7 @@ export function ProjectileCanvas({
     projectedSamples,
     maxSpeed,
     currentTime,
+    currentSample,
     showVelocityVectors,
   ]);
 
@@ -586,7 +602,14 @@ export function ProjectileCanvas({
         ref={canvasRef}
         role="img"
         aria-label="Grafico interattivo della traiettoria del moto parabolico"
+        aria-describedby={summaryId}
         className="absolute inset-0 block h-full w-full"
+      />
+      <AccessibleCanvasSummary
+        id={summaryId}
+        summary={summaryText}
+        isPlaying={isPlaying}
+        flushKey={summaryFlushKey}
       />
       {/* Legend overlay */}
       <div

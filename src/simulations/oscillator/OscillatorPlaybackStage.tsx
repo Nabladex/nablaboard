@@ -81,6 +81,7 @@ export function OscillatorPlaybackStage({
           theme={theme}
           showVelocityVector={showVelocityVector}
           showEnvelope={showEnvelope}
+          isPlaying={isPlaying}
         />
       </div>
 

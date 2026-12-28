@@ -50,6 +50,16 @@ describe('CalculusCanvas keyboard accessibility', () => {
       'aria-description',
       expect.stringMatching(/Grafico interattivo di f\(x\).*partizioni di Riemann/i),
     );
+    const describedById = slider.getAttribute('aria-describedby');
+    expect(describedById).toBeTruthy();
+    const summaryEl = document.getElementById(describedById!);
+    expect(summaryEl).not.toBeNull();
+    expect(summaryEl).toHaveClass('sr-only');
+    expect(summaryEl).not.toHaveAttribute('aria-live');
+    expect(summaryEl!.textContent).toContain(`f(x₀) = ${simulation.tangent.y0.toFixed(2)}`);
+    expect(summaryEl!.textContent).toContain(
+      `integrale esatto = ${simulation.integral.exactArea.toFixed(2)}`,
+    );
   });
 
   it('handles Arrow, PageUp/PageDown, and Home/End keys with clamping and preventDefault', () => {

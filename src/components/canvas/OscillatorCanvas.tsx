@@ -1,6 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { OscillatorMetrics, OscillatorSample } from '../../engine/oscillator';
 import type { ThemeMode } from '../../store/useAppStore';
+import {
+  AccessibleCanvasSummary,
+  buildOscillatorCanvasSummary,
+} from './AccessibleCanvasSummary';
 import {
   computeNiceTicks,
   createViewport,
@@ -38,6 +42,7 @@ export interface OscillatorCanvasProps {
   theme: ThemeMode;
   showVelocityVector?: boolean;
   showEnvelope?: boolean;
+  isPlaying?: boolean;
   className?: string;
 }
 
@@ -752,8 +757,10 @@ export function OscillatorCanvas({
   theme,
   showVelocityVector = true,
   showEnvelope = true,
+  isPlaying = false,
   className = '',
 }: OscillatorCanvasProps) {
+  const summaryId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1001,6 +1008,12 @@ export function OscillatorCanvas({
       ? 'Animazione massa-molla e grafico dello spostamento x(t) dell’oscillatore armonico smorzato'
       : 'Animazione massa-molla e ritratto di fase v vs x dell’oscillatore armonico smorzato';
 
+  const summaryText = useMemo(
+    () => buildOscillatorCanvasSummary({ viewMode, metrics, currentSample }),
+    [viewMode, metrics, currentSample],
+  );
+  const summaryFlushKey = `${viewMode}:${metrics.regime}:${metrics.naturalOmega}:${metrics.naturalPeriod}:${metrics.dampedPeriod ?? 'none'}:${metrics.initialEnergy}:${duration}`;
+
   return (
     <div
       ref={containerRef}
@@ -1020,7 +1033,14 @@ export function OscillatorCanvas({
         ref={canvasRef}
         role="img"
         aria-label={ariaLabel}
+        aria-describedby={summaryId}
         className="absolute inset-0 block h-full w-full"
+      />
+      <AccessibleCanvasSummary
+        id={summaryId}
+        summary={summaryText}
+        isPlaying={isPlaying}
+        flushKey={summaryFlushKey}
       />
       {currentSample ? (
         <div
