@@ -58,7 +58,12 @@ function LayoutHarness() {
   return (
     <div>
       <TopBar menuButtonRef={menuButtonRef} />
-      <Sidebar menuButtonRef={menuButtonRef} />
+      <div className="relative flex min-h-0 flex-1">
+        <Sidebar menuButtonRef={menuButtonRef} />
+        <main>
+          <button type="button">Controllo simulazione</button>
+        </main>
+      </div>
     </div>
   );
 }
@@ -265,5 +270,56 @@ describe('Sidebar mobile modal dialog & focus trap', () => {
     fireEvent.scroll(sidebar!);
     expect(sidebar!.scrollTop).toBe(126);
     expect(sidebar!.scrollHeight).toBeGreaterThan(sidebar!.clientHeight);
+  });
+
+  it('marks sibling header and main as inert and aria-hidden="true" while mobile drawer is open, and clears on close or desktop resize', () => {
+    const media = mockMatchMedia(false);
+
+    render(<LayoutHarness />);
+
+    const header = document.querySelector('header');
+    const main = document.querySelector('main');
+    expect(header).not.toBeNull();
+    expect(main).not.toBeNull();
+    expect(header).not.toHaveAttribute('inert');
+    expect(header).not.toHaveAttribute('aria-hidden');
+    expect(main).not.toHaveAttribute('inert');
+    expect(main).not.toHaveAttribute('aria-hidden');
+
+    const menuButton = screen.getByRole('button', { name: /apri barra laterale/i });
+    menuButton.focus();
+    fireEvent.click(menuButton);
+
+    const dialog = screen.getByRole('dialog', { name: 'Menu di navigazione' });
+    const backdrop = document.querySelector('[data-modal-backdrop="true"]');
+    expect(dialog).not.toHaveAttribute('inert');
+    expect(backdrop).not.toHaveAttribute('inert');
+    expect(header).toHaveAttribute('inert');
+    expect(header).toHaveAttribute('aria-hidden', 'true');
+    expect(main).toHaveAttribute('inert');
+    expect(main).toHaveAttribute('aria-hidden', 'true');
+
+    // Closing via Escape clears inert and aria-hidden on header and main
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(header).not.toHaveAttribute('inert');
+    expect(header).not.toHaveAttribute('aria-hidden');
+    expect(main).not.toHaveAttribute('inert');
+    expect(main).not.toHaveAttribute('aria-hidden');
+
+    // Re-open on mobile, then resize to desktop
+    fireEvent.click(menuButton);
+    expect(header).toHaveAttribute('inert');
+    expect(header).toHaveAttribute('aria-hidden', 'true');
+    expect(main).toHaveAttribute('inert');
+    expect(main).toHaveAttribute('aria-hidden', 'true');
+
+    act(() => {
+      media.setDesktopMatches(true);
+    });
+
+    expect(header).not.toHaveAttribute('inert');
+    expect(header).not.toHaveAttribute('aria-hidden');
+    expect(main).not.toHaveAttribute('inert');
+    expect(main).not.toHaveAttribute('aria-hidden');
   });
 });

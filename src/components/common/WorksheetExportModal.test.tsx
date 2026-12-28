@@ -423,4 +423,53 @@ describe('WorksheetExportModal', () => {
       expect(printSpy).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('marks background root container inert and aria-hidden="true" while open and restores on close', () => {
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    const rootEl = document.createElement('div');
+    rootEl.id = 'root';
+    document.body.appendChild(rootEl);
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Apri esportazione
+          </button>
+          <WorksheetExportModal
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            document={doc}
+          />
+        </div>
+      );
+    }
+
+    try {
+      render(<Harness />, { container: rootEl });
+      const opener = screen.getByRole('button', { name: 'Apri esportazione' });
+
+      expect(rootEl).not.toHaveAttribute('inert');
+      expect(rootEl).not.toHaveAttribute('aria-hidden');
+
+      opener.focus();
+      fireEvent.click(opener);
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).not.toHaveAttribute('inert');
+      expect(rootEl).toHaveAttribute('inert');
+      expect(rootEl).toHaveAttribute('aria-hidden', 'true');
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(rootEl).not.toHaveAttribute('inert');
+      expect(rootEl).not.toHaveAttribute('aria-hidden');
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      rootEl.remove();
+    }
+  });
 });
