@@ -10,6 +10,7 @@ import {
   type Viewport,
 } from './viewport';
 import {
+  ProgressiveTrailBuffer,
   computeMaxSpeed,
   findLastSampleIndexAtOrBefore,
   findPeakSample,
@@ -258,9 +259,11 @@ function drawAxesAndGrid(
   ctx.restore();
 }
 
+const EMPTY_IDEAL_SAMPLES: readonly ProjectileSample[] = [];
+
 export function ProjectileCanvas({
   samples,
-  idealSamples = [],
+  idealSamples = EMPTY_IDEAL_SAMPLES,
   metrics,
   currentTime,
   y0,
@@ -274,10 +277,21 @@ export function ProjectileCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trailBufferRef = useRef<ProgressiveTrailBuffer | null>(null);
+  if (!trailBufferRef.current) {
+    trailBufferRef.current = new ProgressiveTrailBuffer();
+  }
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: 720,
     height: 400,
   });
+
+  useEffect(() => {
+    const buffer = trailBufferRef.current;
+    return () => {
+      buffer?.dispose();
+    };
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -486,23 +500,21 @@ export function ProjectileCanvas({
     const curPx = worldToCanvasX(viewport, currentSample.x);
     const curPy = worldToCanvasY(viewport, currentSample.y);
 
-    // Draw solid trajectory up to currentTime using binary search + pre-projected buffer
+    // Draw solid trajectory up to currentTime via retained offscreen trail buffer + transient tip
     if (samples.length > 1) {
-      ctx.save();
-      ctx.strokeStyle = palette.accent;
-      ctx.lineWidth = 3;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.beginPath();
       const lastIdx = findLastSampleIndexAtOrBefore(samples, currentTime);
-      const started = traceProjectedPath(ctx, projectedSamples, lastIdx + 1);
-      if (!started) {
-        ctx.moveTo(curPx, curPy);
-      } else {
-        ctx.lineTo(curPx, curPy);
-      }
-      ctx.stroke();
-      ctx.restore();
+      trailBufferRef.current!.draw(ctx, {
+        projectedBuffer: projectedSamples,
+        lastIdx,
+        width: size.width,
+        height: size.height,
+        dpr,
+        topOffset: 0,
+        strokeStyle: palette.accent,
+        lineWidth: 3,
+        curPx,
+        curPy,
+      });
     }
 
     // Draw optional velocity vectors

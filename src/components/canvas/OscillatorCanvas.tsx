@@ -10,6 +10,7 @@ import {
 } from './viewport';
 import { interpolateOscillatorSample } from './interpolateOscillatorSample';
 import {
+  ProgressiveTrailBuffer,
   findLastSampleIndexAtOrBefore,
   projectOscillatorPhaseSamples,
   projectOscillatorTimeSamples,
@@ -679,12 +680,16 @@ function drawPhasePortraitStatic(
 
 function drawPhasePortraitDynamic(
   ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  dpr: number,
   topOffset: number,
   viewport: Viewport,
   samples: readonly OscillatorSample[],
   projectedCurve: Float32Array,
   currentSample: OscillatorSample | null,
   palette: CanvasPalette,
+  trailBuffer: ProgressiveTrailBuffer,
 ) {
   if (!currentSample || samples.length <= 1) {
     return;
@@ -694,21 +699,22 @@ function drawPhasePortraitDynamic(
   const curPy = worldToCanvasY(viewport, currentSample.v);
   const lastIdx = findLastSampleIndexAtOrBefore(samples, currentSample.t);
 
+  // Highlighted trajectory up to currentSample.t via retained offscreen trail buffer + transient tip
+  trailBuffer.draw(ctx, {
+    projectedBuffer: projectedCurve,
+    lastIdx,
+    width,
+    height,
+    dpr,
+    topOffset,
+    strokeStyle: palette.accent,
+    lineWidth: 2.4,
+    curPx,
+    curPy,
+  });
+
   ctx.save();
   ctx.translate(0, topOffset);
-
-  // Highlighted trajectory up to currentSample.t using binary search + pre-projected buffer
-  ctx.save();
-  ctx.strokeStyle = palette.accent;
-  ctx.lineWidth = 2.4;
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  const started = traceProjectedPath(ctx, projectedCurve, lastIdx + 1);
-  if (started) {
-    ctx.lineTo(curPx, curPy);
-  }
-  ctx.stroke();
-  ctx.restore();
 
   // Moving point
   ctx.save();
@@ -751,7 +757,18 @@ export function OscillatorCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trailBufferRef = useRef<ProgressiveTrailBuffer | null>(null);
+  if (!trailBufferRef.current) {
+    trailBufferRef.current = new ProgressiveTrailBuffer();
+  }
   const [size, setSize] = useState({ width: 760, height: 420 });
+
+  useEffect(() => {
+    const buffer = trailBufferRef.current;
+    return () => {
+      buffer?.dispose();
+    };
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -945,16 +962,21 @@ export function OscillatorCanvas({
     );
 
     if (viewMode === 'time') {
+      trailBufferRef.current?.reset();
       drawTimePlotDynamic(ctx, stageHeight, plotHeight, plotViewport, currentSample, palette);
     } else {
       drawPhasePortraitDynamic(
         ctx,
+        size.width,
+        size.height,
+        dpr,
         stageHeight,
         plotViewport,
         samples,
         projectedCurve,
         currentSample,
         palette,
+        trailBufferRef.current!,
       );
     }
   }, [
