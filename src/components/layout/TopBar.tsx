@@ -5,9 +5,10 @@ import { useAppStore } from '../../store/useAppStore';
 
 export interface TopBarProps {
   menuButtonRef?: RefObject<HTMLButtonElement | null>;
+  fullscreenButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function TopBar({ menuButtonRef }: TopBarProps) {
+export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
   const theme = useAppStore((state) => state.theme);
   const toggleTheme = useAppStore((state) => state.toggleTheme);
   const isFullscreen = useAppStore((state) => state.isFullscreen);
@@ -114,6 +115,7 @@ export function TopBar({ menuButtonRef }: TopBarProps) {
         </button>
 
         <button
+          ref={fullscreenButtonRef}
           type="button"
           onClick={toggleFullscreen}
           aria-pressed={isFullscreen}

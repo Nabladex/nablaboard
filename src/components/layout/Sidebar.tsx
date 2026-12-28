@@ -76,6 +76,7 @@ export function Sidebar({ menuButtonRef }: SidebarProps) {
         className="fixed inset-0 z-30 bg-black/40 lg:hidden"
         onClick={handleClose}
         aria-hidden="true"
+        data-modal-backdrop="true"
       />
       <aside
         id="nb-sidebar"

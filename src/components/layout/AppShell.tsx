@@ -53,6 +53,9 @@ export function AppShell() {
   const setFullscreen = useAppStore((state) => state.setFullscreen);
   const setSidebarOpen = useAppStore((state) => state.setSidebarOpen);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const fullscreenButtonRef = useRef<HTMLButtonElement | null>(null);
+  const exitFullscreenButtonRef = useRef<HTMLButtonElement | null>(null);
+  const prevIsFullscreenRef = useRef(isFullscreen);
 
   useEffect(() => {
     if (getIsMobileViewport()) {
@@ -65,13 +68,34 @@ export function AppShell() {
   }, [theme]);
 
   useEffect(() => {
+    const wasFullscreen = prevIsFullscreenRef.current;
+    prevIsFullscreenRef.current = isFullscreen;
+    if (wasFullscreen === isFullscreen) {
+      return;
+    }
+
+    if (isFullscreen) {
+      exitFullscreenButtonRef.current?.focus();
+    } else {
+      fullscreenButtonRef.current?.focus();
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
     if (!isFullscreen) {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setFullscreen(false);
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
       }
+      if (
+        typeof globalThis.document !== 'undefined' &&
+        globalThis.document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+      ) {
+        return;
+      }
+      setFullscreen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -87,22 +111,15 @@ export function AppShell() {
         color: 'var(--nb-text)',
       }}
     >
-      {!isFullscreen ? <TopBar menuButtonRef={menuButtonRef} /> : null}
+      {!isFullscreen ? (
+        <TopBar
+          menuButtonRef={menuButtonRef}
+          fullscreenButtonRef={fullscreenButtonRef}
+        />
+      ) : null}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {!isFullscreen ? <Sidebar menuButtonRef={menuButtonRef} /> : null}
-
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
-          <Suspense fallback={<SimulationFallback />}>
-            {activeSimulation === 'projectile-motion' ? (
-              <ProjectileSimulation />
-            ) : activeSimulation === 'harmonic-oscillator' ? (
-              <OscillatorSimulation />
-            ) : (
-              <CalculusSimulation />
-            )}
-          </Suspense>
-        </main>
 
         {isFullscreen ? (
           <div
@@ -147,6 +164,7 @@ export function AppShell() {
             </button>
 
             <button
+              ref={exitFullscreenButtonRef}
               type="button"
               onClick={() => setFullscreen(false)}
               className="nb-theme-transition inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold hover:opacity-90"
@@ -160,6 +178,18 @@ export function AppShell() {
             </button>
           </div>
         ) : null}
+
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+          <Suspense fallback={<SimulationFallback />}>
+            {activeSimulation === 'projectile-motion' ? (
+              <ProjectileSimulation />
+            ) : activeSimulation === 'harmonic-oscillator' ? (
+              <OscillatorSimulation />
+            ) : (
+              <CalculusSimulation />
+            )}
+          </Suspense>
+        </main>
       </div>
     </div>
   );

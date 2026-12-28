@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useAppStore } from '../../store/useAppStore';
 import { AppShell } from './AppShell';
@@ -77,5 +77,97 @@ describe('AppShell', () => {
       screen.getByRole('button', { name: /derivate e integrali/i }),
     ).toBeInTheDocument();
     expect(sidebar!.querySelector('footer')).toHaveTextContent(/by Nabladex/i);
+  });
+
+  it('does not move focus on initial mount when isFullscreen starts as false', () => {
+    const externalButton = document.createElement('button');
+    externalButton.textContent = 'External';
+    document.body.appendChild(externalButton);
+    externalButton.focus();
+
+    try {
+      render(<AppShell />);
+      expect(document.activeElement).toBe(externalButton);
+    } finally {
+      externalButton.remove();
+    }
+  });
+
+  it('renders fullscreen toolbar before main, moves focus into toolbar on enter, and restores focus to TopBar trigger on exit via Esci or Escape', () => {
+    render(<AppShell />);
+
+    const fullscreenButton = screen.getByRole('button', {
+      name: /attiva modalità lavagna/i,
+    });
+    fullscreenButton.focus();
+    fireEvent.click(fullscreenButton);
+
+    expect(useAppStore.getState().isFullscreen).toBe(true);
+
+    const toolbar = screen.getByRole('toolbar', {
+      name: 'Controlli modalità lavagna',
+    });
+    const main = screen.getByRole('main');
+    expect(
+      toolbar.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const exitButton = screen.getByRole('button', { name: 'Esci' });
+    expect(toolbar.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(exitButton);
+
+    // Exit via Esci button restores focus to TopBar fullscreen trigger
+    fireEvent.click(exitButton);
+    expect(useAppStore.getState().isFullscreen).toBe(false);
+    const restoredTrigger = screen.getByRole('button', {
+      name: /attiva modalità lavagna/i,
+    });
+    expect(document.activeElement).toBe(restoredTrigger);
+
+    // Re-enter fullscreen and exit via Escape key
+    fireEvent.click(restoredTrigger);
+    expect(useAppStore.getState().isFullscreen).toBe(true);
+    expect(
+      screen
+        .getByRole('toolbar', { name: 'Controlli modalità lavagna' })
+        .contains(document.activeElement),
+    ).toBe(true);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useAppStore.getState().isFullscreen).toBe(false);
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: /attiva modalità lavagna/i }),
+    );
+  });
+
+  it('keeps fullscreen active when Escape closes WorksheetExportModal, then exits fullscreen on a second Escape', async () => {
+    render(<AppShell />);
+
+    const fullscreenButton = screen.getByRole('button', {
+      name: /attiva modalità lavagna/i,
+    });
+    fullscreenButton.focus();
+    fireEvent.click(fullscreenButton);
+    expect(useAppStore.getState().isFullscreen).toBe(true);
+
+    const exportButton = screen.getByRole('button', { name: /esporta scheda/i });
+    exportButton.focus();
+    fireEvent.click(exportButton);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+
+    // First Escape closes only the modal and keeps fullscreen active
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(useAppStore.getState().isFullscreen).toBe(true);
+    expect(document.activeElement).toBe(exportButton);
+
+    // Second Escape exits fullscreen and restores focus to TopBar trigger
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useAppStore.getState().isFullscreen).toBe(false);
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: /attiva modalità lavagna/i }),
+    );
   });
 });
