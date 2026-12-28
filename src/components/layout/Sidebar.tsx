@@ -84,13 +84,13 @@ export function Sidebar({ menuButtonRef }: SidebarProps) {
         aria-modal={isMobileModalOpen ? 'true' : undefined}
         aria-label={isMobileModalOpen ? 'Menu di navigazione' : 'Moduli di simulazione'}
         tabIndex={isMobileModalOpen ? -1 : undefined}
-        className="nb-theme-transition absolute inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col justify-between border-r shadow-xl outline-none lg:static lg:z-auto lg:shadow-none"
+        className="nb-theme-transition absolute inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col justify-between min-h-0 overflow-y-auto border-r shadow-xl outline-none lg:static lg:z-auto lg:shadow-none"
         style={{
           backgroundColor: 'var(--nb-surface)',
           borderColor: 'var(--nb-border)',
         }}
       >
-      <div className="p-3">
+      <div className="shrink-0 p-3">
         <div className="mb-2 flex items-center justify-between px-2">
           <p
             className="text-[10px] font-semibold tracking-widest uppercase"
@@ -180,7 +180,7 @@ export function Sidebar({ menuButtonRef }: SidebarProps) {
       </div>
 
       <div
-        className="border-t"
+        className="shrink-0 border-t"
         style={{
           borderColor: 'var(--nb-border)',
         }}
