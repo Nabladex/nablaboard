@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import katex from 'katex';
+import { useEffect, useMemo, useState } from 'react';
+import { getLoadedKatex, loadKatex, type KatexModule } from '../../utils/katexLoader';
 
 export interface MathFormulaProps {
   formula: string;
@@ -13,9 +13,36 @@ interface RenderResult {
 }
 
 export function MathFormula({ formula, display = false, className = '' }: MathFormulaProps) {
-  const result = useMemo<RenderResult>(() => {
+  const [katexModule, setKatexModule] = useState<KatexModule | null>(() => getLoadedKatex());
+
+  useEffect(() => {
+    if (katexModule) {
+      return;
+    }
+
+    let cancelled = false;
+    void loadKatex()
+      .then((loaded) => {
+        if (!cancelled) {
+          setKatexModule(loaded);
+        }
+      })
+      .catch(() => {
+        // Keep compact fallback if dynamic import fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [katexModule]);
+
+  const result = useMemo<RenderResult | null>(() => {
+    if (!katexModule) {
+      return null;
+    }
+
     try {
-      const html = katex.renderToString(formula, {
+      const html = katexModule.renderToString(formula, {
         displayMode: display,
         throwOnError: true,
         strict: false,
@@ -25,7 +52,29 @@ export function MathFormula({ formula, display = false, className = '' }: MathFo
       const message = err instanceof Error ? err.message : 'Errore di rendering LaTeX';
       return { html: '', error: message };
     }
-  }, [formula, display]);
+  }, [katexModule, formula, display]);
+
+  if (!result) {
+    if (display) {
+      return (
+        <div
+          className={`nb-math-display font-serif italic ${className}`}
+          aria-label={formula}
+        >
+          {formula}
+        </div>
+      );
+    }
+
+    return (
+      <span
+        className={`nb-math-inline font-serif italic ${className}`}
+        aria-label={formula}
+      >
+        {formula}
+      </span>
+    );
+  }
 
   if (result.error) {
     const FallbackTag = display ? 'div' : 'span';

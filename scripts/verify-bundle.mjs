@@ -12,6 +12,9 @@
  * 3. `WorksheetExportModal-*.js` and per-simulation worksheet builders
  *    (`worksheetProjectile-*.js`, `worksheetOscillator-*.js`, `worksheetCalculus-*.js`)
  *    are emitted as separate lazy chunks with no cross-engine static imports.
+ * 4. `katex-*.js` and `katex-*.css` are lazy-loaded on demand: `dist/index.html` must
+ *    not include a `katex-*.css` stylesheet or `katex-*.js` modulepreload, and the
+ *    entry chunk graph must not statically import `katex-*.js`.
  */
 
 import fs from 'node:fs';
@@ -56,6 +59,7 @@ function findChunk(prefix) {
 const errors = [];
 
 const indexChunk = findChunk('index-');
+const katexChunk = findChunk('katex-');
 const oscillatorChunk = findChunk('OscillatorSimulation-');
 const calculusChunk = findChunk('CalculusSimulation-');
 const exportModalChunk = findChunk('WorksheetExportModal-');
@@ -64,8 +68,26 @@ const worksheetProjectileChunk = findChunk('worksheetProjectile-');
 const worksheetOscillatorChunk = findChunk('worksheetOscillator-');
 const worksheetCalculusChunk = findChunk('worksheetCalculus-');
 
+const cssFiles = fs
+  .readdirSync(assetsDir)
+  .filter((name) => name.endsWith('.css'))
+  .sort();
+
+/** @type {Map<string, { rawBytes: number, gzipBytes: number }>} */
+const cssAssets = new Map();
+for (const file of cssFiles) {
+  const buf = fs.readFileSync(path.join(assetsDir, file));
+  cssAssets.set(file, {
+    rawBytes: buf.length,
+    gzipBytes: zlib.gzipSync(buf).length,
+  });
+}
+
+const katexCssFile = cssFiles.find((name) => name.startsWith('katex-')) ?? null;
+
 for (const [label, chunk] of [
   ['index-*', indexChunk],
+  ['katex-*', katexChunk],
   ['OscillatorSimulation-*', oscillatorChunk],
   ['CalculusSimulation-*', calculusChunk],
   ['WorksheetExportModal-*', exportModalChunk],
@@ -76,6 +98,26 @@ for (const [label, chunk] of [
 ]) {
   if (!chunk) {
     errors.push(`Missing expected chunk matching ${label}.js in dist/assets/`);
+  }
+}
+
+if (!katexCssFile) {
+  errors.push('Missing expected lazy stylesheet matching katex-*.css in dist/assets/');
+}
+
+const indexHtmlPath = path.join(distDir, 'index.html');
+let indexHtml = '';
+if (!fs.existsSync(indexHtmlPath)) {
+  errors.push('Missing dist/index.html');
+} else {
+  indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+  if (/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'][^"']*katex-[^"']*\.css["']/i.test(indexHtml) ||
+      /<link\b[^>]*href=["'][^"']*katex-[^"']*\.css["'][^>]*rel=["']stylesheet["']/i.test(indexHtml)) {
+    errors.push('dist/index.html must not include a render-blocking katex-*.css stylesheet link');
+  }
+  if (/<link\b[^>]*rel=["']modulepreload["'][^>]*href=["'][^"']*katex-[^"']*\.js["']/i.test(indexHtml) ||
+      /<link\b[^>]*href=["'][^"']*katex-[^"']*\.js["'][^>]*rel=["']modulepreload["']/i.test(indexHtml)) {
+    errors.push('dist/index.html must not include a katex-*.js modulepreload link');
   }
 }
 
@@ -102,6 +144,7 @@ if (indexChunk) {
 
   for (const imp of indexChunk.staticImports) {
     if (
+      imp.startsWith('katex-') ||
       imp.startsWith('OscillatorSimulation-') ||
       imp.startsWith('CalculusSimulation-') ||
       imp.startsWith('WorksheetExportModal-') ||
@@ -220,11 +263,32 @@ if (indexChunk) {
   let initialRaw = 0;
   let initialGzip = 0;
   for (const name of initialSet) {
+    if (name.startsWith('katex-')) {
+      errors.push(`Initial cold-load JS graph unexpectedly includes lazy chunk ${name}`);
+    }
     initialRaw += chunks.get(name).rawBytes;
     initialGzip += chunks.get(name).gzipBytes;
   }
   console.log(
     `  Initial cold-load JS (${initialSet.size} chunks): ${(initialRaw / 1000).toFixed(2)} kB raw | ${(initialGzip / 1000).toFixed(2)} kB gzip`,
+  );
+}
+
+if (indexHtml) {
+  const linkedCssFiles = [
+    ...indexHtml.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'][^"']*\/([^/"']+\.css)["']|<link\b[^>]*href=["'][^"']*\/([^/"']+\.css)["'][^>]*rel=["']stylesheet["']/gi),
+  ]
+    .map((m) => m[1] || m[2])
+    .filter((name) => cssAssets.has(name));
+
+  let blockingCssRaw = 0;
+  let blockingCssGzip = 0;
+  for (const name of linkedCssFiles) {
+    blockingCssRaw += cssAssets.get(name).rawBytes;
+    blockingCssGzip += cssAssets.get(name).gzipBytes;
+  }
+  console.log(
+    `  Render-blocking CSS (${linkedCssFiles.length} files): ${(blockingCssRaw / 1000).toFixed(2)} kB raw | ${(blockingCssGzip / 1000).toFixed(2)} kB gzip`,
   );
 }
 

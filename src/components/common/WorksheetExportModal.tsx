@@ -9,6 +9,7 @@ import {
   type WorksheetDocument,
   type WorksheetMetadata,
 } from '../../utils/worksheetCore';
+import { getLoadedKatex, loadKatex } from '../../utils/katexLoader';
 import { MathFormula } from './MathFormula';
 
 export { useModalFocusTrap };
@@ -36,9 +37,13 @@ export function WorksheetExportModal({
   const copyTimerRef = useRef<number | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const isMountedRef = useRef(true);
+  const printPendingRef = useRef(false);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -91,8 +96,37 @@ export function WorksheetExportModal({
     return null;
   }
 
-  const handlePrint = () => {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+  const handlePrint = async () => {
+    if (typeof window === 'undefined' || typeof window.print !== 'function') {
+      return;
+    }
+
+    if (getLoadedKatex()) {
+      window.print();
+      return;
+    }
+
+    if (printPendingRef.current) {
+      return;
+    }
+
+    printPendingRef.current = true;
+    try {
+      await loadKatex();
+      await new Promise<void>((resolve) => {
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => resolve());
+        } else {
+          window.setTimeout(resolve, 0);
+        }
+      });
+    } catch {
+      // Proceed with printing fallback text if KaTeX fails to load
+    } finally {
+      printPendingRef.current = false;
+    }
+
+    if (isMountedRef.current) {
       window.print();
     }
   };
