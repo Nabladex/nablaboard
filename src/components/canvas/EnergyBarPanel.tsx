@@ -20,7 +20,9 @@ interface BarRowProps {
 }
 
 function EnergyRow({ label, symbolLatex, value, ratio, barColor, testId }: BarRowProps) {
-  const clampedPct = Math.min(100, Math.max(0, ratio * 100));
+  const safeRatio = Number.isFinite(ratio) ? ratio : 0;
+  const clampedRatio = Math.min(1, Math.max(0, safeRatio));
+  const clampedPct = clampedRatio * 100;
 
   return (
     <div className="flex flex-col gap-1">
@@ -46,9 +48,9 @@ function EnergyRow({ label, symbolLatex, value, ratio, barColor, testId }: BarRo
         aria-valuenow={Math.round(clampedPct)}
       >
         <div
-          className="h-full rounded-full transition-[width] duration-75"
+          className="h-full w-full origin-left will-change-transform"
           style={{
-            width: `${clampedPct}%`,
+            transform: `scaleX(${clampedRatio})`,
             backgroundColor: barColor,
           }}
         />
