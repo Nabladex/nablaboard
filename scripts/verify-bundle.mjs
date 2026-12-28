@@ -15,6 +15,9 @@
  * 4. `katex-*.js` and `katex-*.css` are lazy-loaded on demand: `dist/index.html` must
  *    not include a `katex-*.css` stylesheet or `katex-*.js` modulepreload, and the
  *    entry chunk graph must not statically import `katex-*.js`.
+ * 5. The `react-*.js` vendor chunk remains isolated: it must be emitted, may only
+ *    statically import `rolldown-runtime-*.js` (or have no static imports), and no
+ *    manual `lucide-*.js` chunk may be emitted in `dist/assets/`.
  */
 
 import fs from 'node:fs';
@@ -59,6 +62,8 @@ function findChunk(prefix) {
 const errors = [];
 
 const indexChunk = findChunk('index-');
+const reactChunk = findChunk('react-');
+const lucideChunk = findChunk('lucide-');
 const katexChunk = findChunk('katex-');
 const oscillatorChunk = findChunk('OscillatorSimulation-');
 const calculusChunk = findChunk('CalculusSimulation-');
@@ -87,6 +92,7 @@ const katexCssFile = cssFiles.find((name) => name.startsWith('katex-')) ?? null;
 
 for (const [label, chunk] of [
   ['index-*', indexChunk],
+  ['react-*', reactChunk],
   ['katex-*', katexChunk],
   ['OscillatorSimulation-*', oscillatorChunk],
   ['CalculusSimulation-*', calculusChunk],
@@ -103,6 +109,22 @@ for (const [label, chunk] of [
 
 if (!katexCssFile) {
   errors.push('Missing expected lazy stylesheet matching katex-*.css in dist/assets/');
+}
+
+if (lucideChunk) {
+  errors.push(
+    `Unexpected manual lucide chunk ${lucideChunk.name} emitted in dist/assets/ (icons must colocate with their owning chunks)`,
+  );
+}
+
+if (reactChunk) {
+  for (const imp of reactChunk.staticImports) {
+    if (!imp.startsWith('rolldown-runtime-')) {
+      errors.push(
+        `React vendor chunk ${reactChunk.name} must not statically import ${imp} (only rolldown-runtime-* is allowed)`,
+      );
+    }
+  }
 }
 
 const indexHtmlPath = path.join(distDir, 'index.html');
