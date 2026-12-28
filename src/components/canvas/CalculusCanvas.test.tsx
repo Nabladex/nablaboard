@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CALCULUS_PRESETS,
@@ -212,5 +212,474 @@ describe('CalculusCanvas split Y-bounds and viewport memoization', () => {
 
     expect(baseScanSpy).toHaveBeenCalledTimes(0);
     expect(createViewportSpy).toHaveBeenCalledTimes(0);
+  });
+});
+
+interface TrackedCanvasContext {
+  totalCalls: number;
+  clearRect: ReturnType<typeof vi.fn>;
+  fillRect: ReturnType<typeof vi.fn>;
+  clip: ReturnType<typeof vi.fn>;
+  setTransform: ReturnType<typeof vi.fn>;
+  resetCounts: () => void;
+}
+
+function createPerCanvasContextMock() {
+  const contexts = new WeakMap<HTMLCanvasElement, TrackedCanvasContext>();
+  const proxies = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
+
+  const getSpyFor = (canvas: HTMLCanvasElement): TrackedCanvasContext => {
+    const existing = contexts.get(canvas);
+    if (existing) {
+      return existing;
+    }
+
+    const tracked: TrackedCanvasContext = {
+      totalCalls: 0,
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      clip: vi.fn(),
+      setTransform: vi.fn(),
+      resetCounts() {
+        tracked.totalCalls = 0;
+        tracked.clearRect.mockClear();
+        tracked.fillRect.mockClear();
+        tracked.clip.mockClear();
+        tracked.setTransform.mockClear();
+      },
+    };
+    contexts.set(canvas, tracked);
+
+    const wrap = (fn: ReturnType<typeof vi.fn>) =>
+      (...args: unknown[]) => {
+        tracked.totalCalls += 1;
+        return (fn as (...callArgs: unknown[]) => unknown)(...args);
+      };
+
+    const base: Record<string, unknown> = {
+      clearRect: wrap(tracked.clearRect),
+      fillRect: wrap(tracked.fillRect),
+      clip: wrap(tracked.clip),
+      setTransform: wrap(tracked.setTransform),
+      measureText: wrap(vi.fn(() => ({ width: 48 }))),
+      createLinearGradient: wrap(vi.fn(() => ({ addColorStop: vi.fn() }))),
+    };
+
+    const proxy = new Proxy(base, {
+      get(target, prop: string) {
+        if (!(prop in target)) {
+          const spy = vi.fn();
+          target[prop] = wrap(spy);
+        }
+        return target[prop];
+      },
+    }) as unknown as CanvasRenderingContext2D;
+
+    proxies.set(canvas, proxy);
+    return tracked;
+  };
+
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    getSpyFor(this);
+    return proxies.get(this) ?? null;
+  });
+
+  return { getSpyFor };
+}
+
+function installResizeObserverMock() {
+  let callback: ResizeObserverCallback | null = null;
+  class MockResizeObserver implements ResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      callback = cb;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const original = window.ResizeObserver;
+  window.ResizeObserver = MockResizeObserver;
+
+  return {
+    trigger(width: number, height: number) {
+      if (!callback) return;
+      act(() => {
+        callback!(
+          [
+            {
+              contentRect: { width, height } as DOMRectReadOnly,
+            } as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+    },
+    restore() {
+      window.ResizeObserver = original;
+    },
+  };
+}
+
+function updateTangentOnly(
+  baseSim: CalculusSimulationResult,
+  nextXPoint: number,
+): CalculusSimulationResult {
+  const nextParams = { ...baseSim.params, xPoint: nextXPoint };
+  return {
+    ...baseSim,
+    params: nextParams,
+    tangent: computeTangentLine(nextParams),
+  };
+}
+
+describe('CalculusCanvas layered rendering', () => {
+  it('renders two stacked canvases with aria-hidden static layer and interactive foreground layer', () => {
+    const onChangeXPoint = vi.fn();
+    const { container, rerender } = render(
+      <CalculusCanvas
+        simulation={makeSimulation({ xPoint: 1 })}
+        theme="paper"
+        onChangeXPoint={onChangeXPoint}
+      />,
+    );
+
+    const canvases = Array.from(container.querySelectorAll('canvas'));
+    expect(canvases).toHaveLength(2);
+
+    const [staticCanvas, dynamicCanvas] = canvases;
+    expect(staticCanvas).toHaveAttribute('aria-hidden', 'true');
+    expect(staticCanvas).not.toHaveAttribute('role');
+    expect(staticCanvas).toHaveClass('pointer-events-none', 'rounded-[15px]');
+
+    expect(dynamicCanvas).toHaveClass('absolute', 'inset-0', 'rounded-[15px]');
+    expect(
+      screen.getByRole('slider', { name: 'Punto di tangenza x₀ sul grafico' }),
+    ).toBe(dynamicCanvas);
+
+    rerender(<CalculusCanvas simulation={makeSimulation({ xPoint: 1 })} theme="chalkboard" />);
+    expect(
+      screen.getByRole('img', { name: /Grafico interattivo di f\(x\)/i }),
+    ).toBe(dynamicCanvas);
+    expect(staticCanvas).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('performs 0 static canvas calls and <= 55 dynamic canvas calls on xPoint updates in default preset', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const initialSim = makeSimulation({
+      riemannMethod: 'midpoint',
+      riemannCount: 8,
+      xPoint: 0.5,
+    });
+
+    const { container, rerender } = render(
+      <CalculusCanvas
+        simulation={initialSim}
+        theme="paper"
+        showRiemann
+        showDerivative={false}
+        showTangent
+      />,
+    );
+
+    const [staticCanvas, dynamicCanvas] = Array.from(container.querySelectorAll('canvas'));
+    const staticSpy = getSpyFor(staticCanvas);
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(staticSpy.fillRect).toHaveBeenCalled();
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.fillRect).toHaveBeenCalledTimes(0);
+
+    for (const nextX of [1.5, 2.0, 2.5, 3.0]) {
+      staticSpy.resetCounts();
+      dynamicSpy.resetCounts();
+
+      rerender(
+        <CalculusCanvas
+          simulation={updateTangentOnly(initialSim, nextX)}
+          theme="paper"
+          showRiemann
+          showDerivative={false}
+          showTangent
+        />,
+      );
+
+      expect(staticSpy.totalCalls).toBe(0);
+      expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+      expect(dynamicSpy.fillRect).toHaveBeenCalledTimes(0);
+      expect(dynamicSpy.totalCalls).toBeGreaterThan(0);
+      expect(dynamicSpy.totalCalls).toBeLessThanOrEqual(55);
+    }
+  });
+
+  it('performs 0 static canvas calls (0 clip passes) and <= 55 dynamic calls in heavy trapezoid n=100 mode', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const heavySim = makeSimulation({
+      riemannMethod: 'trapezoid',
+      riemannCount: 100,
+      xPoint: 0.5,
+    });
+
+    const { container, rerender } = render(
+      <CalculusCanvas
+        simulation={heavySim}
+        theme="chalkboard"
+        showRiemann
+        showDerivative
+        showTangent
+      />,
+    );
+
+    const [staticCanvas, dynamicCanvas] = Array.from(container.querySelectorAll('canvas'));
+    const staticSpy = getSpyFor(staticCanvas);
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    expect(staticSpy.totalCalls).toBeGreaterThan(1000);
+    expect(staticSpy.clip.mock.calls.length).toBeGreaterThan(100);
+
+    staticSpy.resetCounts();
+    dynamicSpy.resetCounts();
+
+    rerender(
+      <CalculusCanvas
+        simulation={updateTangentOnly(heavySim, 1.8)}
+        theme="chalkboard"
+        showRiemann
+        showDerivative
+        showTangent
+      />,
+    );
+
+    expect(staticSpy.totalCalls).toBe(0);
+    expect(staticSpy.clip).toHaveBeenCalledTimes(0);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.totalCalls).toBeGreaterThan(0);
+    expect(dynamicSpy.totalCalls).toBeLessThanOrEqual(55);
+  });
+
+  it('performs 0 static canvas calls on pointerdown and pointerup isDragging toggles', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const onChangeXPoint = vi.fn();
+    const sim = makeSimulation({
+      riemannMethod: 'trapezoid',
+      riemannCount: 100,
+      xPoint: 0,
+    });
+
+    const { container } = render(
+      <CalculusCanvas
+        simulation={sim}
+        theme="paper"
+        showRiemann
+        showDerivative
+        showTangent
+        onChangeXPoint={onChangeXPoint}
+      />,
+    );
+
+    const [staticCanvas, dynamicCanvas] = Array.from(container.querySelectorAll('canvas'));
+    vi.spyOn(dynamicCanvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 720,
+      height: 400,
+      right: 720,
+      bottom: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const staticSpy = getSpyFor(staticCanvas);
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    staticSpy.resetCounts();
+    dynamicSpy.resetCounts();
+
+    // Click at exact center x0=0 so xPoint stays unchanged while isDragging toggles true
+    fireEvent.pointerDown(dynamicCanvas, { pointerId: 1, clientX: 372, clientY: 200 });
+    expect(staticSpy.totalCalls).toBe(0);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.totalCalls).toBeLessThanOrEqual(55);
+
+    staticSpy.resetCounts();
+    dynamicSpy.resetCounts();
+
+    fireEvent.pointerUp(dynamicCanvas, { pointerId: 1, clientX: 372, clientY: 200 });
+    expect(staticSpy.totalCalls).toBe(0);
+    expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(dynamicSpy.totalCalls).toBeLessThanOrEqual(55);
+  });
+
+  it('repaints static canvas on theme, resize (with DPR sync), toggles, static data changes, and viewport expansion', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const resizeMock = installResizeObserverMock();
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const sim = makeSimulation({ riemannMethod: 'midpoint', riemannCount: 8, xPoint: 0.5 });
+
+      const { container, rerender } = render(
+        <CalculusCanvas
+          simulation={sim}
+          theme="paper"
+          showRiemann
+          showDerivative={false}
+          showTangent
+        />,
+      );
+
+      const [staticCanvas, dynamicCanvas] = Array.from(container.querySelectorAll('canvas'));
+      const staticSpy = getSpyFor(staticCanvas);
+      const dynamicSpy = getSpyFor(dynamicCanvas);
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(1);
+      expect(staticCanvas.width).toBe(dynamicCanvas.width);
+      expect(staticCanvas.height).toBe(dynamicCanvas.height);
+
+      // 1. Theme change
+      rerender(
+        <CalculusCanvas
+          simulation={sim}
+          theme="chalkboard"
+          showRiemann
+          showDerivative={false}
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(2);
+
+      // 2. Toggle showRiemann
+      rerender(
+        <CalculusCanvas
+          simulation={sim}
+          theme="chalkboard"
+          showRiemann={false}
+          showDerivative={false}
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(3);
+
+      // 3. Toggle showDerivative
+      rerender(
+        <CalculusCanvas
+          simulation={sim}
+          theme="chalkboard"
+          showRiemann={false}
+          showDerivative
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(4);
+
+      // 4. Toggle showTangent (updates static legend and clears dynamic overlay)
+      dynamicSpy.resetCounts();
+      rerender(
+        <CalculusCanvas
+          simulation={sim}
+          theme="chalkboard"
+          showRiemann={false}
+          showDerivative
+          showTangent={false}
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(5);
+      expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+
+      // 5. Samples reference change
+      rerender(
+        <CalculusCanvas
+          simulation={{ ...sim, samples: [...sim.samples] }}
+          theme="chalkboard"
+          showRiemann={false}
+          showDerivative
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(6);
+
+      // 6. Partitions reference change
+      const withNewPartitions: CalculusSimulationResult = {
+        ...sim,
+        integral: { ...sim.integral, partitions: [...sim.integral.partitions] },
+      };
+      rerender(
+        <CalculusCanvas
+          simulation={withNewPartitions}
+          theme="chalkboard"
+          showRiemann
+          showDerivative
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(7);
+
+      // 7. Riemann method change
+      const withTrapezoid: CalculusSimulationResult = {
+        ...withNewPartitions,
+        params: { ...withNewPartitions.params, riemannMethod: 'trapezoid' },
+      };
+      rerender(
+        <CalculusCanvas
+          simulation={withTrapezoid}
+          theme="chalkboard"
+          showRiemann
+          showDerivative
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(8);
+
+      // 8. Viewport expansion when tangent.y0 exceeds base vertical extrema
+      dynamicSpy.resetCounts();
+      const withExpandedViewport: CalculusSimulationResult = {
+        ...withTrapezoid,
+        tangent: { ...withTrapezoid.tangent, y0: 35 },
+      };
+      rerender(
+        <CalculusCanvas
+          simulation={withExpandedViewport}
+          theme="chalkboard"
+          showRiemann
+          showDerivative
+          showTangent
+        />,
+      );
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(9);
+      expect(dynamicSpy.clearRect).toHaveBeenCalledTimes(1);
+
+      // 9. Container resize syncs both canvases at DPR=2
+      resizeMock.trigger(900, 500);
+      expect(staticSpy.clearRect).toHaveBeenCalledTimes(10);
+      expect(staticCanvas.width).toBe(1800);
+      expect(staticCanvas.height).toBe(1000);
+      expect(dynamicCanvas.width).toBe(1800);
+      expect(dynamicCanvas.height).toBe(1000);
+    } finally {
+      resizeMock.restore();
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
+  });
+
+  it('handles canvas.getContext("2d") throwing or returning null without crashing', () => {
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation(() => {
+        throw new Error('Canvas 2D not implemented');
+      });
+
+    expect(() =>
+      render(<CalculusCanvas simulation={makeSimulation()} theme="paper" />),
+    ).not.toThrow();
+
+    cleanup();
+    getContextSpy.mockReturnValue(null);
+
+    expect(() =>
+      render(<CalculusCanvas simulation={makeSimulation()} theme="chalkboard" />),
+    ).not.toThrow();
   });
 });

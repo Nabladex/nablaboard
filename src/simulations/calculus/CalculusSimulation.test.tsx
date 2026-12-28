@@ -192,7 +192,12 @@ describe('CalculusSimulation', () => {
 
   it('coalesces 100 synthetic pointermove events per rAF without reallocating the canvas buffer or re-reading layout/styles', () => {
     const { ctx, clearRect, setTransform } = createMockCanvasContext();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+    const { ctx: staticCtx } = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return this.getAttribute('aria-hidden') === 'true' ? staticCtx : ctx;
+    });
     const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle');
 
     render(<CalculusSimulation />);
