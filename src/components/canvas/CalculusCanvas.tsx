@@ -21,7 +21,8 @@ import {
   canvasToWorld,
   computeNiceTicks,
   createViewport,
-  worldToCanvas,
+  worldToCanvasX,
+  worldToCanvasY,
 } from './viewport';
 import { useCanvasPalette } from './palette';
 import { syncCanvasDimensions } from './trajectoryBuffers';
@@ -448,38 +449,37 @@ export function CalculusCanvas({
 
     ctx.strokeStyle = palette.gridMinor;
     ctx.lineWidth = 1;
+    ctx.beginPath();
     for (const tx of xTicks) {
-      const { px } = worldToCanvas(viewport, tx, 0);
-      ctx.beginPath();
+      const px = worldToCanvasX(viewport, tx);
       ctx.moveTo(px, margins.top);
       ctx.lineTo(px, margins.top + plotHeight);
-      ctx.stroke();
     }
     for (const ty of yTicks) {
-      const { py } = worldToCanvas(viewport, 0, ty);
-      ctx.beginPath();
+      const py = worldToCanvasY(viewport, ty);
       ctx.moveTo(margins.left, py);
       ctx.lineTo(margins.left + plotWidth, py);
-      ctx.stroke();
     }
+    ctx.stroke();
 
     // 3. Axes (x = 0 and y = 0)
-    const origin = worldToCanvas(viewport, 0, 0);
-    const xAxisY = Math.min(Math.max(origin.py, margins.top), margins.top + plotHeight);
-    const yAxisX = Math.min(Math.max(origin.px, margins.left), margins.left + plotWidth);
+    const originPx = worldToCanvasX(viewport, 0);
+    const originPy = worldToCanvasY(viewport, 0);
+    const xAxisY = Math.min(Math.max(originPy, margins.top), margins.top + plotHeight);
+    const yAxisX = Math.min(Math.max(originPx, margins.left), margins.left + plotWidth);
 
     ctx.strokeStyle = palette.borderStrong;
     ctx.lineWidth = 1.4;
     if (bounds.minY <= 0 && bounds.maxY >= 0) {
       ctx.beginPath();
-      ctx.moveTo(margins.left, origin.py);
-      ctx.lineTo(margins.left + plotWidth, origin.py);
+      ctx.moveTo(margins.left, originPy);
+      ctx.lineTo(margins.left + plotWidth, originPy);
       ctx.stroke();
     }
     if (bounds.minX <= 0 && bounds.maxX >= 0) {
       ctx.beginPath();
-      ctx.moveTo(origin.px, margins.top);
-      ctx.lineTo(origin.px, margins.top + plotHeight);
+      ctx.moveTo(originPx, margins.top);
+      ctx.lineTo(originPx, margins.top + plotHeight);
       ctx.stroke();
     }
 
@@ -487,59 +487,78 @@ export function CalculusCanvas({
     const partitions = simulation.integral.partitions;
     if (showRiemann && partitions.length > 0) {
       const method = simulation.params.riemannMethod;
-      const zeroY = origin.py;
+      const zeroY = originPy;
 
-      for (const part of partitions) {
-        const pLeft = worldToCanvas(viewport, part.xLeft, 0);
-        const pRight = worldToCanvas(viewport, part.xRight, 0);
-        const leftPx = Math.min(pLeft.px, pRight.px);
-        const rectW = Math.abs(pRight.px - pLeft.px);
+      if (method === 'trapezoid') {
+        const positiveClipHeight = Math.max(0, zeroY - margins.top);
+        const negativeClipHeight = Math.max(0, margins.top + plotHeight - zeroY);
 
-        if (method === 'trapezoid') {
-          const yLeftPx = worldToCanvas(viewport, part.xLeft, part.yLeft).py;
-          const yRightPx = worldToCanvas(viewport, part.xRight, part.yRight).py;
+        let hasPositive = false;
+        let hasNegative = false;
+        for (const part of partitions) {
+          if (part.yLeft > 0 || part.yRight > 0) hasPositive = true;
+          if (part.yLeft < 0 || part.yRight < 0) hasNegative = true;
+          if (hasPositive && hasNegative) break;
+        }
 
-          const drawTrapezoid = () => {
-            ctx.beginPath();
-            ctx.moveTo(pLeft.px, zeroY);
-            ctx.lineTo(pLeft.px, yLeftPx);
-            ctx.lineTo(pRight.px, yRightPx);
-            ctx.lineTo(pRight.px, zeroY);
-            ctx.closePath();
-          };
-
-          // Clip positive half (above x-axis)
+        if (hasPositive && positiveClipHeight > 0) {
           ctx.save();
           ctx.beginPath();
-          ctx.rect(margins.left, margins.top, plotWidth, Math.max(0, zeroY - margins.top));
+          ctx.rect(margins.left, margins.top, plotWidth, positiveClipHeight);
           ctx.clip();
-          drawTrapezoid();
+          ctx.beginPath();
+          for (const part of partitions) {
+            if (part.yLeft <= 0 && part.yRight <= 0) continue;
+            const leftPx = worldToCanvasX(viewport, part.xLeft);
+            const rightPx = worldToCanvasX(viewport, part.xRight);
+            const yLeftPx = worldToCanvasY(viewport, part.yLeft);
+            const yRightPx = worldToCanvasY(viewport, part.yRight);
+            ctx.moveTo(leftPx, zeroY);
+            ctx.lineTo(leftPx, yLeftPx);
+            ctx.lineTo(rightPx, yRightPx);
+            ctx.lineTo(rightPx, zeroY);
+            ctx.closePath();
+          }
           ctx.fillStyle = positiveFill;
           ctx.fill();
           ctx.strokeStyle = positiveStroke;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.restore();
+        }
 
-          // Clip negative half (below x-axis)
+        if (hasNegative && negativeClipHeight > 0) {
           ctx.save();
           ctx.beginPath();
-          ctx.rect(
-            margins.left,
-            zeroY,
-            plotWidth,
-            Math.max(0, margins.top + plotHeight - zeroY),
-          );
+          ctx.rect(margins.left, zeroY, plotWidth, negativeClipHeight);
           ctx.clip();
-          drawTrapezoid();
+          ctx.beginPath();
+          for (const part of partitions) {
+            if (part.yLeft >= 0 && part.yRight >= 0) continue;
+            const leftPx = worldToCanvasX(viewport, part.xLeft);
+            const rightPx = worldToCanvasX(viewport, part.xRight);
+            const yLeftPx = worldToCanvasY(viewport, part.yLeft);
+            const yRightPx = worldToCanvasY(viewport, part.yRight);
+            ctx.moveTo(leftPx, zeroY);
+            ctx.lineTo(leftPx, yLeftPx);
+            ctx.lineTo(rightPx, yRightPx);
+            ctx.lineTo(rightPx, zeroY);
+            ctx.closePath();
+          }
           ctx.fillStyle = negativeFill;
           ctx.fill();
           ctx.strokeStyle = negativeStroke;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.restore();
-        } else {
-          const heightPx = worldToCanvas(viewport, part.sampleX, part.height).py;
+        }
+      } else {
+        for (const part of partitions) {
+          const leftRawPx = worldToCanvasX(viewport, part.xLeft);
+          const rightRawPx = worldToCanvasX(viewport, part.xRight);
+          const leftPx = Math.min(leftRawPx, rightRawPx);
+          const rectW = Math.abs(rightRawPx - leftRawPx);
+          const heightPx = worldToCanvasY(viewport, part.height);
           const isPositive = part.height >= 0;
           const rectTop = Math.min(zeroY, heightPx);
           const rectH = Math.abs(zeroY - heightPx);
@@ -552,9 +571,9 @@ export function CalculusCanvas({
 
           // Small sample dot on the chosen evaluation point
           if (partitions.length <= 28) {
-            const samplePt = worldToCanvas(viewport, part.sampleX, part.height);
+            const samplePx = worldToCanvasX(viewport, part.sampleX);
             ctx.beginPath();
-            ctx.arc(samplePt.px, samplePt.py, 2.2, 0, Math.PI * 2);
+            ctx.arc(samplePx, heightPx, 2.2, 0, Math.PI * 2);
             ctx.fillStyle = isPositive ? palette.accent : palette.accentSecondary;
             ctx.fill();
           }
@@ -562,8 +581,8 @@ export function CalculusCanvas({
       }
 
       // Highlight interval bounds x₁ and x₂
-      const x1Px = worldToCanvas(viewport, simulation.params.intervalStart, 0).px;
-      const x2Px = worldToCanvas(viewport, simulation.params.intervalEnd, 0).px;
+      const x1Px = worldToCanvasX(viewport, simulation.params.intervalStart);
+      const x2Px = worldToCanvasX(viewport, simulation.params.intervalEnd);
       ctx.save();
       ctx.setLineDash([4, 4]);
       ctx.strokeStyle = colorWithAlpha(palette.accent, 0.55);
@@ -591,12 +610,13 @@ export function CalculusCanvas({
           started = false;
           continue;
         }
-        const pt = worldToCanvas(viewport, s.x, s.derivative);
+        const px = worldToCanvasX(viewport, s.x);
+        const py = worldToCanvasY(viewport, s.derivative);
         if (!started) {
-          ctx.moveTo(pt.px, pt.py);
+          ctx.moveTo(px, py);
           started = true;
         } else {
-          ctx.lineTo(pt.px, pt.py);
+          ctx.lineTo(px, py);
         }
       }
       ctx.stroke();
@@ -617,12 +637,13 @@ export function CalculusCanvas({
           started = false;
           continue;
         }
-        const pt = worldToCanvas(viewport, s.x, s.y);
+        const px = worldToCanvasX(viewport, s.x);
+        const py = worldToCanvasY(viewport, s.y);
         if (!started) {
-          ctx.moveTo(pt.px, pt.py);
+          ctx.moveTo(px, py);
           started = true;
         } else {
-          ctx.lineTo(pt.px, pt.py);
+          ctx.lineTo(px, py);
         }
       }
       ctx.stroke();
@@ -643,7 +664,7 @@ export function CalculusCanvas({
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (const tx of xTicks) {
-      const { px } = worldToCanvas(viewport, tx, 0);
+      const px = worldToCanvasX(viewport, tx);
       if (px < margins.left + 2 || px > margins.left + plotWidth - 2) continue;
       ctx.strokeStyle = palette.borderStrong;
       ctx.lineWidth = 1;
@@ -657,7 +678,7 @@ export function CalculusCanvas({
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (const ty of yTicks) {
-      const { py } = worldToCanvas(viewport, 0, ty);
+      const py = worldToCanvasY(viewport, ty);
       if (py < margins.top + 2 || py > margins.top + plotHeight - 2) continue;
       ctx.strokeStyle = palette.borderStrong;
       ctx.lineWidth = 1;
@@ -747,7 +768,7 @@ export function CalculusCanvas({
     }
 
     const { bounds, margins, plotWidth, plotHeight } = viewport;
-    const origin = worldToCanvas(viewport, 0, 0);
+    const originPy = worldToCanvasY(viewport, 0);
     const tangentColor = palette.accentSecondary;
 
     // 7. Tangent line, slope triangle, and interactive point handle
@@ -758,16 +779,18 @@ export function CalculusCanvas({
 
     const yLeftLine = slope * bounds.minX + intercept;
     const yRightLine = slope * bounds.maxX + intercept;
-    const lineStart = worldToCanvas(viewport, bounds.minX, yLeftLine);
-    const lineEnd = worldToCanvas(viewport, bounds.maxX, yRightLine);
+    const lineStartPx = worldToCanvasX(viewport, bounds.minX);
+    const lineStartPy = worldToCanvasY(viewport, yLeftLine);
+    const lineEndPx = worldToCanvasX(viewport, bounds.maxX);
+    const lineEndPy = worldToCanvasY(viewport, yRightLine);
 
     // Full tangent line
     ctx.save();
     ctx.strokeStyle = tangentColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(lineStart.px, lineStart.py);
-    ctx.lineTo(lineEnd.px, lineEnd.py);
+    ctx.moveTo(lineStartPx, lineStartPy);
+    ctx.lineTo(lineEndPx, lineEndPy);
     ctx.stroke();
     ctx.restore();
 
@@ -775,20 +798,21 @@ export function CalculusCanvas({
     const worldSpanX = bounds.maxX - bounds.minX;
     const dxWorld = worldSpanX > 8 ? 1 : Math.max(0.4, Number((worldSpanX * 0.12).toFixed(1)));
     const dyWorld = slope * dxWorld;
-    const p0 = worldToCanvas(viewport, x0, y0);
-    const p1 = worldToCanvas(viewport, x0 + dxWorld, y0);
-    const p2 = worldToCanvas(viewport, x0 + dxWorld, y0 + dyWorld);
+    const p0Px = worldToCanvasX(viewport, x0);
+    const p0Py = worldToCanvasY(viewport, y0);
+    const p1Px = worldToCanvasX(viewport, x0 + dxWorld);
+    const p2Py = worldToCanvasY(viewport, y0 + dyWorld);
 
-    if (Math.abs(p2.py - p1.py) > 6 && Math.abs(p1.px - p0.px) > 12) {
+    if (Math.abs(p2Py - p0Py) > 6 && Math.abs(p1Px - p0Px) > 12) {
       ctx.save();
       ctx.fillStyle = colorWithAlpha(tangentColor, theme === 'chalkboard' ? 0.18 : 0.12);
       ctx.strokeStyle = colorWithAlpha(tangentColor, 0.72);
       ctx.lineWidth = 1.2;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.moveTo(p0.px, p0.py);
-      ctx.lineTo(p1.px, p1.py);
-      ctx.lineTo(p2.px, p2.py);
+      ctx.moveTo(p0Px, p0Py);
+      ctx.lineTo(p1Px, p0Py);
+      ctx.lineTo(p1Px, p2Py);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -801,21 +825,21 @@ export function CalculusCanvas({
     ctx.strokeStyle = colorWithAlpha(palette.textMuted, 0.45);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(p0.px, origin.py);
-    ctx.lineTo(p0.px, p0.py);
+    ctx.moveTo(p0Px, originPy);
+    ctx.lineTo(p0Px, p0Py);
     ctx.stroke();
     ctx.restore();
 
     // Outer halo for interactive handle
     ctx.save();
     ctx.beginPath();
-    ctx.arc(p0.px, p0.py, isDragging ? 11 : 9, 0, Math.PI * 2);
+    ctx.arc(p0Px, p0Py, isDragging ? 11 : 9, 0, Math.PI * 2);
     ctx.fillStyle = colorWithAlpha(tangentColor, isDragging ? 0.28 : 0.18);
     ctx.fill();
 
     // Inner handle dot
     ctx.beginPath();
-    ctx.arc(p0.px, p0.py, 5.2, 0, Math.PI * 2);
+    ctx.arc(p0Px, p0Py, 5.2, 0, Math.PI * 2);
     ctx.fillStyle = tangentColor;
     ctx.fill();
     ctx.lineWidth = 2;
@@ -830,13 +854,13 @@ export function CalculusCanvas({
     const textWidth = ctx.measureText(slopeLabel).width;
     const pillW = textWidth + 14;
     const pillH = 22;
-    let pillX = p0.px + 12;
-    let pillY = p0.py - 30;
+    let pillX = p0Px + 12;
+    let pillY = p0Py - 30;
     if (pillX + pillW > margins.left + plotWidth - 4) {
-      pillX = p0.px - pillW - 12;
+      pillX = p0Px - pillW - 12;
     }
     if (pillY < margins.top + 4) {
-      pillY = p0.py + 14;
+      pillY = p0Py + 14;
     }
 
     ctx.fillStyle = palette.surface;

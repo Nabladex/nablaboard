@@ -229,6 +229,9 @@ interface TrackedCanvasContext {
   totalCalls: number;
   clearRect: ReturnType<typeof vi.fn>;
   fillRect: ReturnType<typeof vi.fn>;
+  fill: ReturnType<typeof vi.fn>;
+  stroke: ReturnType<typeof vi.fn>;
+  rect: ReturnType<typeof vi.fn>;
   clip: ReturnType<typeof vi.fn>;
   setTransform: ReturnType<typeof vi.fn>;
   resetCounts: () => void;
@@ -248,12 +251,18 @@ function createPerCanvasContextMock() {
       totalCalls: 0,
       clearRect: vi.fn(),
       fillRect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      rect: vi.fn(),
       clip: vi.fn(),
       setTransform: vi.fn(),
       resetCounts() {
         tracked.totalCalls = 0;
         tracked.clearRect.mockClear();
         tracked.fillRect.mockClear();
+        tracked.fill.mockClear();
+        tracked.stroke.mockClear();
+        tracked.rect.mockClear();
         tracked.clip.mockClear();
         tracked.setTransform.mockClear();
       },
@@ -269,6 +278,9 @@ function createPerCanvasContextMock() {
     const base: Record<string, unknown> = {
       clearRect: wrap(tracked.clearRect),
       fillRect: wrap(tracked.fillRect),
+      fill: wrap(tracked.fill),
+      stroke: wrap(tracked.stroke),
+      rect: wrap(tracked.rect),
       clip: wrap(tracked.clip),
       setTransform: wrap(tracked.setTransform),
       measureText: wrap(vi.fn(() => ({ width: 48 }))),
@@ -446,8 +458,9 @@ describe('CalculusCanvas layered rendering', () => {
     const staticSpy = getSpyFor(staticCanvas);
     const dynamicSpy = getSpyFor(dynamicCanvas);
 
-    expect(staticSpy.totalCalls).toBeGreaterThan(1000);
-    expect(staticSpy.clip.mock.calls.length).toBeGreaterThan(100);
+    expect(staticSpy.totalCalls).toBeGreaterThan(0);
+    expect(staticSpy.clip.mock.calls.length).toBeGreaterThan(0);
+    expect(staticSpy.clip.mock.calls.length).toBeLessThanOrEqual(3);
 
     staticSpy.resetCounts();
     dynamicSpy.resetCounts();
@@ -691,5 +704,189 @@ describe('CalculusCanvas layered rendering', () => {
     expect(() =>
       render(<CalculusCanvas simulation={makeSimulation()} theme="chalkboard" />),
     ).not.toThrow();
+  });
+});
+
+describe('CalculusCanvas trapezoid clip hoisting and path batching', () => {
+  const cubicPresetParams = CALCULUS_PRESETS.find((p) => p.id === 'cubic-extrema')!.params;
+  const rationalPresetParams = CALCULUS_PRESETS.find((p) => p.id === 'rational-arctan')!.params;
+
+  it('uses at most 3 clips and keeps clip/fill/stroke counts identical between n=10 and n=100 for sign-crossing trapezoids', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+
+    const sim10 = simulateCalculus({
+      ...cubicPresetParams,
+      riemannMethod: 'trapezoid',
+      riemannCount: 10,
+    });
+    const sim100 = simulateCalculus({
+      ...cubicPresetParams,
+      riemannMethod: 'trapezoid',
+      riemannCount: 100,
+    });
+
+    const first = render(
+      <CalculusCanvas simulation={sim10} theme="paper" showRiemann showDerivative={false} showTangent />,
+    );
+    const [staticCanvas10] = Array.from(first.container.querySelectorAll('canvas'));
+    const spy10 = getSpyFor(staticCanvas10);
+    const counts10 = {
+      clip: spy10.clip.mock.calls.length,
+      fill: spy10.fill.mock.calls.length,
+      stroke: spy10.stroke.mock.calls.length,
+    };
+    first.unmount();
+
+    const second = render(
+      <CalculusCanvas simulation={sim100} theme="paper" showRiemann showDerivative={false} showTangent />,
+    );
+    const [staticCanvas100] = Array.from(second.container.querySelectorAll('canvas'));
+    const spy100 = getSpyFor(staticCanvas100);
+    const counts100 = {
+      clip: spy100.clip.mock.calls.length,
+      fill: spy100.fill.mock.calls.length,
+      stroke: spy100.stroke.mock.calls.length,
+    };
+
+    // 1 plot clip + 2 half-plane clips (both positive and negative partitions present)
+    expect(counts10.clip).toBeLessThanOrEqual(3);
+    expect(counts10.clip).toBe(3);
+    expect(counts100).toEqual(counts10);
+  });
+
+  it('uses at most 2 clips when all trapezoid partitions share one sign (positive or negative) and keeps draw counts constant from n=10 to n=100', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+
+    // All-positive preset: rational-arctan 2/(1+x^2) on [-1, 1]
+    const pos10 = simulateCalculus({
+      ...rationalPresetParams,
+      riemannMethod: 'trapezoid',
+      riemannCount: 10,
+    });
+    const pos100 = simulateCalculus({
+      ...rationalPresetParams,
+      riemannMethod: 'trapezoid',
+      riemannCount: 100,
+    });
+
+    const firstPos = render(
+      <CalculusCanvas simulation={pos10} theme="paper" showRiemann showDerivative={false} showTangent />,
+    );
+    const [posCanvas10] = Array.from(firstPos.container.querySelectorAll('canvas'));
+    const posSpy10 = getSpyFor(posCanvas10);
+    const posCounts10 = {
+      clip: posSpy10.clip.mock.calls.length,
+      fill: posSpy10.fill.mock.calls.length,
+      stroke: posSpy10.stroke.mock.calls.length,
+    };
+    firstPos.unmount();
+
+    const secondPos = render(
+      <CalculusCanvas simulation={pos100} theme="paper" showRiemann showDerivative={false} showTangent />,
+    );
+    const [posCanvas100] = Array.from(secondPos.container.querySelectorAll('canvas'));
+    const posSpy100 = getSpyFor(posCanvas100);
+    const posCounts100 = {
+      clip: posSpy100.clip.mock.calls.length,
+      fill: posSpy100.fill.mock.calls.length,
+      stroke: posSpy100.stroke.mock.calls.length,
+    };
+    secondPos.unmount();
+
+    // 1 plot clip + 1 positive half-plane clip
+    expect(posCounts10.clip).toBeLessThanOrEqual(2);
+    expect(posCounts10.clip).toBe(2);
+    expect(posCounts100).toEqual(posCounts10);
+
+    // All-negative curve: -2/(1+x^2) on [-1, 1]
+    const neg10 = simulateCalculus({
+      ...rationalPresetParams,
+      a: -2,
+      riemannMethod: 'trapezoid',
+      riemannCount: 10,
+    });
+    const neg100 = simulateCalculus({
+      ...rationalPresetParams,
+      a: -2,
+      riemannMethod: 'trapezoid',
+      riemannCount: 100,
+    });
+
+    const firstNeg = render(
+      <CalculusCanvas simulation={neg10} theme="chalkboard" showRiemann showDerivative={false} showTangent />,
+    );
+    const [negCanvas10] = Array.from(firstNeg.container.querySelectorAll('canvas'));
+    const negSpy10 = getSpyFor(negCanvas10);
+    const negCounts10 = {
+      clip: negSpy10.clip.mock.calls.length,
+      fill: negSpy10.fill.mock.calls.length,
+      stroke: negSpy10.stroke.mock.calls.length,
+    };
+    firstNeg.unmount();
+
+    const secondNeg = render(
+      <CalculusCanvas simulation={neg100} theme="chalkboard" showRiemann showDerivative={false} showTangent />,
+    );
+    const [negCanvas100] = Array.from(secondNeg.container.querySelectorAll('canvas'));
+    const negSpy100 = getSpyFor(negCanvas100);
+    const negCounts100 = {
+      clip: negSpy100.clip.mock.calls.length,
+      fill: negSpy100.fill.mock.calls.length,
+      stroke: negSpy100.stroke.mock.calls.length,
+    };
+
+    expect(negCounts10.clip).toBeLessThanOrEqual(2);
+    expect(negCounts10.clip).toBe(2);
+    expect(negCounts100).toEqual(negCounts10);
+  });
+
+  it('skips half-plane clip passes when zeroY lies outside vertical plot bounds', () => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const finalizeSpy = vi.spyOn(calculusBounds, 'finalizeYBounds');
+
+    const signCrossingSim = simulateCalculus({
+      ...cubicPresetParams,
+      riemannMethod: 'trapezoid',
+      riemannCount: 10,
+    });
+
+    // Case 1: bounds strictly above 0 -> zeroY below plot bottom -> negativeClipHeight === 0
+    finalizeSpy.mockReturnValue({ minY: 2, maxY: 12 });
+    const aboveZero = render(
+      <CalculusCanvas
+        simulation={signCrossingSim}
+        theme="paper"
+        showRiemann
+        showDerivative={false}
+        showTangent
+      />,
+    );
+    const [aboveCanvas] = Array.from(aboveZero.container.querySelectorAll('canvas'));
+    const aboveSpy = getSpyFor(aboveCanvas);
+    // 1 plot clip + 1 positive half-plane clip (negative half-plane skipped)
+    expect(aboveSpy.clip.mock.calls.length).toBe(2);
+    for (const callArgs of aboveSpy.rect.mock.calls) {
+      expect(callArgs[3]).toBeGreaterThan(0);
+    }
+    aboveZero.unmount();
+
+    // Case 2: bounds strictly below 0 -> zeroY above plot top -> positiveClipHeight === 0
+    finalizeSpy.mockReturnValue({ minY: -12, maxY: -2 });
+    const belowZero = render(
+      <CalculusCanvas
+        simulation={signCrossingSim}
+        theme="chalkboard"
+        showRiemann
+        showDerivative={false}
+        showTangent
+      />,
+    );
+    const [belowCanvas] = Array.from(belowZero.container.querySelectorAll('canvas'));
+    const belowSpy = getSpyFor(belowCanvas);
+    // 1 plot clip + 1 negative half-plane clip (positive half-plane skipped)
+    expect(belowSpy.clip.mock.calls.length).toBe(2);
+    for (const callArgs of belowSpy.rect.mock.calls) {
+      expect(callArgs[3]).toBeGreaterThan(0);
+    }
   });
 });
