@@ -36,7 +36,7 @@ export function VisualToggle({
           : isPill
             ? 'var(--nb-surface)'
             : 'var(--nb-surface-muted)',
-        borderColor: checked ? 'var(--nb-accent)' : 'var(--nb-border)',
+        borderColor: checked ? 'var(--nb-accent)' : 'var(--nb-control-border)',
         color: checked ? 'var(--nb-accent)' : 'var(--nb-text-muted)',
       }}
     >
@@ -47,7 +47,7 @@ export function VisualToggle({
       <span
         className="inline-flex h-4 w-7 shrink-0 items-center rounded-full p-[1px] transition-colors"
         style={{
-          backgroundColor: checked ? 'var(--nb-accent)' : 'var(--nb-text-muted)',
+          backgroundColor: checked ? 'var(--nb-accent)' : 'var(--nb-track-bg)',
           justifyContent: checked ? 'flex-end' : 'flex-start',
           border: '1px solid transparent',
         }}

@@ -97,7 +97,7 @@ export function PlaybackBar({
           className="nb-theme-transition inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85"
           style={{
             backgroundColor: 'var(--nb-surface-muted)',
-            borderColor: 'var(--nb-border)',
+            borderColor: 'var(--nb-control-border)',
             color: 'var(--nb-text)',
           }}
         >
@@ -119,7 +119,7 @@ export function PlaybackBar({
           className="nb-slider min-w-0 flex-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             accentColor: 'var(--nb-accent)',
-            background: `linear-gradient(to right, var(--nb-accent) 0%, var(--nb-accent) ${progressPercent}%, var(--nb-border) ${progressPercent}%, var(--nb-border) 100%)`,
+            background: `linear-gradient(to right, var(--nb-accent) 0%, var(--nb-accent) ${progressPercent}%, var(--nb-track-bg) ${progressPercent}%, var(--nb-track-bg) 100%)`,
           }}
         />
         <span
@@ -136,7 +136,7 @@ export function PlaybackBar({
         className="flex items-center gap-0.5 rounded-lg border p-0.5"
         style={{
           backgroundColor: 'var(--nb-surface-muted)',
-          borderColor: 'var(--nb-border)',
+          borderColor: 'var(--nb-control-border)',
         }}
         role="radiogroup"
         aria-label="Velocità di riproduzione"

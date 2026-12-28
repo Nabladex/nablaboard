@@ -468,7 +468,7 @@ export function CalculusCanvas({
     const xAxisY = Math.min(Math.max(origin.py, margins.top), margins.top + plotHeight);
     const yAxisX = Math.min(Math.max(origin.px, margins.left), margins.left + plotWidth);
 
-    ctx.strokeStyle = palette.borderStrong;
+    ctx.strokeStyle = palette.axisStroke;
     ctx.lineWidth = 1.4;
     if (bounds.minY <= 0 && bounds.maxY >= 0) {
       ctx.beginPath();
@@ -645,7 +645,7 @@ export function CalculusCanvas({
     for (const tx of xTicks) {
       const { px } = worldToCanvas(viewport, tx, 0);
       if (px < margins.left + 2 || px > margins.left + plotWidth - 2) continue;
-      ctx.strokeStyle = palette.borderStrong;
+      ctx.strokeStyle = palette.axisStroke;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(px, margins.top + plotHeight);
@@ -659,7 +659,7 @@ export function CalculusCanvas({
     for (const ty of yTicks) {
       const { py } = worldToCanvas(viewport, 0, ty);
       if (py < margins.top + 2 || py > margins.top + plotHeight - 2) continue;
-      ctx.strokeStyle = palette.borderStrong;
+      ctx.strokeStyle = palette.axisStroke;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(margins.left - 4, py);

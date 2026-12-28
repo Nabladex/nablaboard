@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe('readCanvasPalette and useCanvasPalette', () => {
-  it('reads all 12 --nb-* CSS custom properties and trims values', () => {
+  it('reads all 13 --nb-* CSS custom properties and trims values', () => {
     const customVars: Record<string, string> = {
       '--nb-surface': '  #101112  ',
       '--nb-surface-muted': '#202122',
@@ -57,6 +57,7 @@ describe('readCanvasPalette and useCanvasPalette', () => {
       '--nb-accent-secondary-soft': 'rgba(96, 97, 98, 0.2)',
       '--nb-border': '#707172',
       '--nb-border-strong': '#808182',
+      '--nb-axis-stroke': '#909192',
       '--nb-grid-major': 'rgba(1, 2, 3, 0.3)',
       '--nb-grid-minor': 'rgba(1, 2, 3, 0.1)',
     };
@@ -77,6 +78,7 @@ describe('readCanvasPalette and useCanvasPalette', () => {
       accentSecondarySoft: 'rgba(96, 97, 98, 0.2)',
       border: '#707172',
       borderStrong: '#808182',
+      axisStroke: '#909192',
       gridMajor: 'rgba(1, 2, 3, 0.3)',
       gridMinor: 'rgba(1, 2, 3, 0.1)',
     });
@@ -85,6 +87,8 @@ describe('readCanvasPalette and useCanvasPalette', () => {
   it('falls back to FALLBACK_PALETTES for missing or blank CSS variables', () => {
     expect(readCanvasPalette('paper')).toEqual(FALLBACK_PALETTES.paper);
     expect(readCanvasPalette('chalkboard')).toEqual(FALLBACK_PALETTES.chalkboard);
+    expect(FALLBACK_PALETTES.paper.axisStroke).toBe('#64748b');
+    expect(FALLBACK_PALETTES.chalkboard.axisStroke).toBe('#7f948d');
 
     document.documentElement.style.setProperty('--nb-accent', '   ');
     document.documentElement.style.setProperty('--nb-surface', '#fafafa');

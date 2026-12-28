@@ -31,10 +31,11 @@ describe('VisualToggle', () => {
     expect(toggle).toHaveAttribute('type', 'button');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(toggle).toHaveClass('w-full', 'rounded-lg');
+    expect(toggle.style.borderColor).toBe('var(--nb-control-border)');
 
     const track = getSwitchTrack(toggle);
     expect(track.style.justifyContent).toBe('flex-start');
-    expect(track.style.backgroundColor).toBe('var(--nb-text-muted)');
+    expect(track.style.backgroundColor).toBe('var(--nb-track-bg)');
     expect(track.style.border).toBe('1px solid transparent');
 
     const thumb = track.firstElementChild as HTMLElement;

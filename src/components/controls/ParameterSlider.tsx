@@ -153,7 +153,7 @@ function ParameterSliderInner({
             className="nb-theme-transition w-16 rounded border px-1.5 py-0.5 text-right font-mono text-[11px] font-semibold"
             style={{
               backgroundColor: 'var(--nb-surface)',
-              borderColor: 'var(--nb-border-strong)',
+              borderColor: 'var(--nb-control-border)',
               color: 'var(--nb-accent)',
             }}
           />
@@ -182,7 +182,7 @@ function ParameterSliderInner({
         className="nb-slider w-full cursor-pointer disabled:cursor-not-allowed"
         style={{
           accentColor: 'var(--nb-accent)',
-          background: `linear-gradient(to right, var(--nb-accent) 0%, var(--nb-accent) ${percent}%, var(--nb-border) ${percent}%, var(--nb-border) 100%)`,
+          background: `linear-gradient(to right, var(--nb-accent) 0%, var(--nb-accent) ${percent}%, var(--nb-track-bg) ${percent}%, var(--nb-track-bg) 100%)`,
         }}
       />
 

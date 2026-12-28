@@ -217,7 +217,7 @@ export function WorksheetExportModal({
             className="nb-theme-transition inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border hover:opacity-80"
             style={{
               backgroundColor: 'var(--nb-surface-muted)',
-              borderColor: 'var(--nb-border)',
+              borderColor: 'var(--nb-control-border)',
               color: 'var(--nb-text)',
             }}
           >
@@ -248,7 +248,7 @@ export function WorksheetExportModal({
               className="rounded-lg border px-2.5 py-1.5 text-xs"
               style={{
                 backgroundColor: 'var(--nb-surface)',
-                borderColor: 'var(--nb-border-strong)',
+                borderColor: 'var(--nb-control-border)',
                 color: 'var(--nb-text)',
               }}
             />
@@ -269,7 +269,7 @@ export function WorksheetExportModal({
               className="rounded-lg border px-2.5 py-1.5 text-xs"
               style={{
                 backgroundColor: 'var(--nb-surface)',
-                borderColor: 'var(--nb-border-strong)',
+                borderColor: 'var(--nb-control-border)',
                 color: 'var(--nb-text)',
               }}
             />
@@ -287,7 +287,7 @@ export function WorksheetExportModal({
                 : 'var(--nb-surface)',
               borderColor: includeSolutions
                 ? 'var(--nb-accent)'
-                : 'var(--nb-border-strong)',
+                : 'var(--nb-control-border)',
               color: includeSolutions ? 'var(--nb-accent)' : 'var(--nb-text-muted)',
             }}
           >
@@ -297,7 +297,7 @@ export function WorksheetExportModal({
               style={{
                 backgroundColor: includeSolutions
                   ? 'var(--nb-accent)'
-                  : 'var(--nb-border-strong)',
+                  : 'var(--nb-track-bg)',
                 justifyContent: includeSolutions ? 'flex-end' : 'flex-start',
               }}
               aria-hidden="true"
@@ -517,7 +517,7 @@ export function WorksheetExportModal({
             className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold hover:opacity-85"
             style={{
               backgroundColor: 'var(--nb-surface-muted)',
-              borderColor: 'var(--nb-border-strong)',
+              borderColor: 'var(--nb-control-border)',
               color: 'var(--nb-text)',
             }}
           >
@@ -540,7 +540,7 @@ export function WorksheetExportModal({
             className="nb-theme-transition inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold hover:opacity-85"
             style={{
               backgroundColor: 'var(--nb-surface-muted)',
-              borderColor: 'var(--nb-border-strong)',
+              borderColor: 'var(--nb-control-border)',
               color: 'var(--nb-text)',
             }}
           >

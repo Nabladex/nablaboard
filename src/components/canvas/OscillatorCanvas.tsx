@@ -240,7 +240,7 @@ function drawSpringMassBackdrop(
 
   // Floor line
   ctx.save();
-  ctx.strokeStyle = palette.borderStrong;
+  ctx.strokeStyle = palette.axisStroke;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(wallX - 10, floorY);
@@ -259,7 +259,7 @@ function drawSpringMassBackdrop(
   ctx.lineTo(wallX, wallBottom);
   ctx.stroke();
 
-  ctx.strokeStyle = palette.borderStrong;
+  ctx.strokeStyle = palette.axisStroke;
   ctx.lineWidth = 1.25;
   ctx.beginPath();
   for (let hy = wallTop + 6; hy <= wallBottom; hy += 9) {
