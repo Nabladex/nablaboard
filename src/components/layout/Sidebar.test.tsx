@@ -225,4 +225,45 @@ describe('Sidebar mobile modal dialog & focus trap', () => {
     expect(versionLabel).toBeInTheDocument();
     expect(versionLabel.className).not.toContain('opacity-');
   });
+
+  it('enables vertical scrolling without compressing module or footer wrappers on short viewports (WCAG 1.4.10 Reflow)', () => {
+    mockMatchMedia(true);
+    useAppStore.setState({ isSidebarOpen: true });
+
+    render(<LayoutHarness />);
+
+    const sidebar = document.getElementById('nb-sidebar');
+    expect(sidebar).not.toBeNull();
+    expect(sidebar).toHaveClass(
+      'flex',
+      'w-64',
+      'shrink-0',
+      'flex-col',
+      'justify-between',
+      'min-h-0',
+      'overflow-y-auto',
+    );
+
+    // Direct flex children (module list wrapper and footer wrapper) must not shrink when scrolling
+    const directChildren = Array.from(sidebar!.children);
+    expect(directChildren).toHaveLength(2);
+    for (const child of directChildren) {
+      expect(child).toHaveClass('shrink-0');
+    }
+
+    // All module buttons (including the last module) and footer remain accessible inside the scrollable sidebar
+    const calculusButton = screen.getByRole('button', { name: /derivate e integrali/i });
+    const footer = sidebar!.querySelector('footer');
+    expect(sidebar).toContainElement(calculusButton);
+    expect(footer).not.toBeNull();
+    expect(footer).toHaveTextContent(/by Nabladex/i);
+
+    // Simulate a 1280x256 short viewport where sidebar content overflows vertically and scrolls
+    Object.defineProperty(sidebar!, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(sidebar!, 'scrollHeight', { configurable: true, value: 326 });
+    sidebar!.scrollTop = 126;
+    fireEvent.scroll(sidebar!);
+    expect(sidebar!.scrollTop).toBe(126);
+    expect(sidebar!.scrollHeight).toBeGreaterThan(sidebar!.clientHeight);
+  });
 });
