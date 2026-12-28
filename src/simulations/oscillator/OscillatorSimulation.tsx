@@ -22,6 +22,7 @@ import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
 import type { OscillatorViewMode } from '../../components/canvas/OscillatorCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
+import { VisualToggle } from '../../components/common/VisualToggle';
 import { WorksheetExportFallback } from '../../components/common/WorksheetExportFallback';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import { useRovingGroup } from '../../hooks/useRovingGroup';
@@ -111,48 +112,6 @@ function MetricCard({ label, symbolLatex, value, testId }: MetricCardProps) {
         {value}
       </div>
     </div>
-  );
-}
-
-interface VisualToggleProps {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  label: string;
-  icon: typeof Compass;
-}
-
-function VisualToggle({ checked, onChange, label, icon: Icon }: VisualToggleProps) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="nb-theme-transition flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-left text-xs font-medium"
-      style={{
-        backgroundColor: checked ? 'var(--nb-accent-soft)' : 'var(--nb-surface-muted)',
-        borderColor: checked ? 'var(--nb-accent)' : 'var(--nb-border)',
-        color: checked ? 'var(--nb-accent)' : 'var(--nb-text-muted)',
-      }}
-    >
-      <span className="inline-flex items-center gap-2">
-        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>{label}</span>
-      </span>
-      <span
-        className="inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors"
-        style={{
-          backgroundColor: checked ? 'var(--nb-accent)' : 'var(--nb-border-strong)',
-          justifyContent: checked ? 'flex-end' : 'flex-start',
-        }}
-        aria-hidden="true"
-      >
-        <span
-          className="h-3 w-3 rounded-full"
-          style={{ backgroundColor: 'var(--nb-surface)' }}
-        />
-      </span>
-    </button>
   );
 }
 
