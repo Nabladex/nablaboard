@@ -56,7 +56,42 @@ export interface ProjectileSimulationResult {
 }
 
 const DEFAULT_MAX_STEPS = 20_000;
+const DEFAULT_TARGET_STEPS = 500;
+const DEFAULT_MIN_DT = 1e-4;
+const DEFAULT_MAX_DT = 0.25;
+const DEFAULT_EXPLICIT_MAX_DT = 0.01;
+const DRAG_STABILITY_FACTOR = 0.15;
+const MAX_DEFAULT_DRAG_SAMPLES = 600;
 const TRIG_EPSILON = 1e-12;
+
+function fastHypot(vx: number, vy: number): number {
+  const sq = vx * vx + vy * vy;
+  if (sq > 0 && Number.isFinite(sq)) {
+    return Math.sqrt(sq);
+  }
+  if (vx === 0 && vy === 0) {
+    return 0;
+  }
+  return Math.hypot(vx, vy);
+}
+
+function compactSamples(
+  samples: ProjectileSample[],
+  peakSampleIndex: number,
+): number {
+  let write = 1;
+  let nextPeakIndex = peakSampleIndex === 0 ? 0 : -1;
+  for (let read = 1; read < samples.length; read++) {
+    if (read === peakSampleIndex || (read & 1) === 0) {
+      if (read === peakSampleIndex) {
+        nextPeakIndex = write;
+      }
+      samples[write++] = samples[read];
+    }
+  }
+  samples.length = write;
+  return nextPeakIndex;
+}
 
 function toRad(deg: number): number {
   return (deg * Math.PI) / 180;
@@ -125,7 +160,7 @@ function makeSample(
   gravity: number,
   dragCoeff: number,
 ): ProjectileSample {
-  const speed = Math.hypot(vx, vy);
+  const speed = fastHypot(vx, vy);
   let ax = 0;
   let ay = normalizeZero(-gravity);
   if (dragCoeff > 0 && speed !== 0) {
@@ -269,15 +304,31 @@ export function simulateProjectile(
     };
   }
 
+  const isDefaultDragRun =
+    dragCoeff > 0 &&
+    options?.dt === undefined &&
+    options?.maxSteps === undefined;
+
   const maxSteps =
     options?.maxSteps !== undefined && Number.isFinite(options.maxSteps) && options.maxSteps > 0
       ? Math.floor(options.maxSteps)
       : DEFAULT_MAX_STEPS;
 
-  const dt =
-    options?.dt !== undefined && Number.isFinite(options.dt) && options.dt > 0
-      ? options.dt
-      : clamp(ideal.flightTime / 400, 1e-4, 0.01);
+  let dt: number;
+  if (options?.dt !== undefined && Number.isFinite(options.dt) && options.dt > 0) {
+    dt = options.dt;
+  } else if (isDefaultDragRun) {
+    const scaledDt = clamp(
+      ideal.flightTime / DEFAULT_TARGET_STEPS,
+      DEFAULT_MIN_DT,
+      DEFAULT_MAX_DT,
+    );
+    const stabilityDt =
+      v0 > 0 ? DRAG_STABILITY_FACTOR / (dragCoeff * v0) : Number.POSITIVE_INFINITY;
+    dt = Math.max(DEFAULT_MIN_DT, Math.min(scaledDt, stabilityDt));
+  } else {
+    dt = clamp(ideal.flightTime / 400, DEFAULT_MIN_DT, DEFAULT_EXPLICIT_MAX_DT);
+  }
 
   const derivative = (
     s: ArrayLike<number>,
@@ -293,7 +344,7 @@ export function simulateProjectile(
       out[3] = -gravity;
       return;
     }
-    const speed = Math.hypot(vx, vy);
+    const speed = fastHypot(vx, vy);
     if (speed === 0) {
       out[2] = 0;
       out[3] = -gravity;
@@ -304,8 +355,27 @@ export function simulateProjectile(
     out[3] = -gravity + dragFactor * vy;
   };
 
+  let sampleStride = 1;
+  if (isDefaultDragRun) {
+    let estimatedFlightTime = ideal.flightTime;
+    if (y0 > 0) {
+      const terminalSpeed = Math.sqrt(gravity / dragCoeff);
+      const estPeakY =
+        vy0 > 0
+          ? y0 + Math.log(1 + (dragCoeff * vy0 * vy0) / gravity) / (2 * dragCoeff)
+          : y0;
+      const terminalFallTime = terminalSpeed > 0 ? estPeakY / terminalSpeed : 0;
+      if (terminalFallTime > estimatedFlightTime) {
+        estimatedFlightTime = terminalFallTime;
+      }
+    }
+    const estimatedSteps = Math.ceil(estimatedFlightTime / dt);
+    sampleStride = Math.max(1, Math.ceil(estimatedSteps / (MAX_DEFAULT_DRAG_SAMPLES - 3)));
+  }
+
   const samples: ProjectileSample[] = [initialSample];
   const scratch = createRk4Scratch(4);
+  const peakState = isDefaultDragRun ? new Float64Array(4) : null;
   let state = new Float64Array(4);
   state[0] = 0;
   state[1] = y0;
@@ -317,7 +387,23 @@ export function simulateProjectile(
   let maxHeight = y0;
   let timeToPeak = 0;
   let peakLocked = vy0 <= 0;
+  let peakSampleIndex = peakLocked ? 0 : -1;
+  let stepsSinceEmit = 0;
+  let lastEmittedT = 0;
   let truncated = true;
+
+  const pushDecimatedSample = (sample: ProjectileSample, isPeak: boolean): void => {
+    if (samples.length >= MAX_DEFAULT_DRAG_SAMPLES - 1) {
+      peakSampleIndex = compactSamples(samples, peakSampleIndex);
+      sampleStride *= 2;
+    }
+    if (isPeak) {
+      peakSampleIndex = samples.length;
+    }
+    samples.push(sample);
+    lastEmittedT = sample.t;
+    stepsSinceEmit = 0;
+  };
 
   for (let step = 0; step < maxSteps; step++) {
     const prevT = t;
@@ -342,15 +428,74 @@ export function simulateProjectile(
       break;
     }
 
+    let forceEmitNextAsPeak = false;
+    let pendingPeakSample: ProjectileSample | null = null;
+
     // Track peak height accurately when vertical velocity crosses zero.
     if (!peakLocked && prevVy >= 0 && nextVy <= 0) {
       const denom = prevVy - nextVy;
       const alphaPeak = denom > TRIG_EPSILON ? clamp(prevVy / denom, 0, 1) : 0;
       const peakT = prevT + alphaPeak * dt;
-      const peakY = prevY + alphaPeak * (prevVy + alphaPeak * 0.5 * (nextVy - prevVy)) * dt;
-      if (peakY >= maxHeight) {
-        maxHeight = peakY;
-        timeToPeak = peakT;
+      if (isDefaultDragRun && peakState !== null) {
+        if (alphaPeak > 0 && alphaPeak < 1) {
+          rk4StepInPlace(state, peakState, prevT, alphaPeak * dt, derivative, scratch);
+          const peakX = peakState[0];
+          const peakY = peakState[1];
+          const peakVx = peakState[2];
+          const peakVy = peakState[3];
+          if (
+            Number.isFinite(peakX) &&
+            Number.isFinite(peakY) &&
+            Number.isFinite(peakVx) &&
+            Number.isFinite(peakVy)
+          ) {
+            if (peakY >= maxHeight) {
+              maxHeight = peakY;
+              timeToPeak = peakT;
+            }
+            if (peakY > 0 && peakT > lastEmittedT) {
+              pendingPeakSample = makeSample(
+                peakT,
+                peakX,
+                peakY,
+                peakVx,
+                peakVy,
+                gravity,
+                dragCoeff,
+              );
+            }
+          }
+        } else if (alphaPeak === 0) {
+          if (prevY >= maxHeight) {
+            maxHeight = prevY;
+            timeToPeak = prevT;
+          }
+          if (prevT > lastEmittedT) {
+            pendingPeakSample = makeSample(
+              prevT,
+              prevX,
+              prevY,
+              prevVx,
+              prevVy,
+              gravity,
+              dragCoeff,
+            );
+          } else {
+            peakSampleIndex = samples.length - 1;
+          }
+        } else {
+          if (nextY >= maxHeight) {
+            maxHeight = nextY;
+            timeToPeak = nextT;
+          }
+          forceEmitNextAsPeak = true;
+        }
+      } else {
+        const peakY = prevY + alphaPeak * (prevVy + alphaPeak * 0.5 * (nextVy - prevVy)) * dt;
+        if (peakY >= maxHeight) {
+          maxHeight = peakY;
+          timeToPeak = peakT;
+        }
       }
       peakLocked = true;
     } else if (nextY > maxHeight) {
@@ -360,11 +505,40 @@ export function simulateProjectile(
 
     if (nextY <= 0) {
       const denom = prevY - nextY;
-      const alpha = denom > TRIG_EPSILON ? clamp(prevY / denom, 0, 1) : 1;
-      const impactT = prevT + alpha * dt;
-      const impactX = prevX + alpha * (nextX - prevX);
-      const impactVx = prevVx + alpha * (nextVx - prevVx);
-      const impactVy = prevVy + alpha * (nextVy - prevVy);
+      let alpha = denom > TRIG_EPSILON ? clamp(prevY / denom, 0, 1) : 1;
+      let impactT = prevT + alpha * dt;
+      let impactX = prevX + alpha * (nextX - prevX);
+      let impactVx = prevVx + alpha * (nextVx - prevVx);
+      let impactVy = prevVy + alpha * (nextVy - prevVy);
+
+      if (isDefaultDragRun && peakState !== null && alpha > 0 && alpha < 1) {
+        for (let iter = 0; iter < 2; iter++) {
+          rk4StepInPlace(state, peakState, prevT, alpha * dt, derivative, scratch);
+          const subY = peakState[1];
+          const subVy = peakState[3];
+          if (!Number.isFinite(subY) || !Number.isFinite(subVy)) {
+            break;
+          }
+          if (Math.abs(subVy) > TRIG_EPSILON) {
+            alpha = clamp(alpha - subY / (subVy * dt), 0, 1);
+          }
+        }
+        rk4StepInPlace(state, peakState, prevT, alpha * dt, derivative, scratch);
+        if (
+          Number.isFinite(peakState[0]) &&
+          Number.isFinite(peakState[2]) &&
+          Number.isFinite(peakState[3])
+        ) {
+          impactT = prevT + alpha * dt;
+          impactX = peakState[0];
+          impactVx = peakState[2];
+          impactVy = peakState[3];
+        }
+      }
+
+      if (pendingPeakSample !== null && pendingPeakSample.t < impactT) {
+        pushDecimatedSample(pendingPeakSample, true);
+      }
 
       const impactSample = makeSample(
         impactT,
@@ -375,6 +549,9 @@ export function simulateProjectile(
         gravity,
         dragCoeff,
       );
+      if (isDefaultDragRun && samples.length >= MAX_DEFAULT_DRAG_SAMPLES) {
+        peakSampleIndex = compactSamples(samples, peakSampleIndex);
+      }
       samples.push(impactSample);
       truncated = false;
 
@@ -392,11 +569,31 @@ export function simulateProjectile(
       };
     }
 
-    samples.push(makeSample(nextT, nextX, nextY, nextVx, nextVy, gravity, dragCoeff));
+    if (isDefaultDragRun) {
+      if (pendingPeakSample !== null) {
+        pushDecimatedSample(pendingPeakSample, true);
+      }
+      stepsSinceEmit++;
+      if (forceEmitNextAsPeak || stepsSinceEmit >= sampleStride) {
+        pushDecimatedSample(
+          makeSample(nextT, nextX, nextY, nextVx, nextVy, gravity, dragCoeff),
+          forceEmitNextAsPeak,
+        );
+      }
+    } else {
+      samples.push(makeSample(nextT, nextX, nextY, nextVx, nextVy, gravity, dragCoeff));
+    }
     const tmp = state;
     state = nextState;
     nextState = tmp;
     t = nextT;
+  }
+
+  if (isDefaultDragRun && t > lastEmittedT) {
+    if (samples.length >= MAX_DEFAULT_DRAG_SAMPLES) {
+      peakSampleIndex = compactSamples(samples, peakSampleIndex);
+    }
+    samples.push(makeSample(t, state[0], state[1], state[2], state[3], gravity, dragCoeff));
   }
 
   const last = samples[samples.length - 1];

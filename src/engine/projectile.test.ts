@@ -260,6 +260,139 @@ describe('projectile physics engine', () => {
     expect(customMaxStepsResult.samples).toHaveLength(6);
   });
 
+  it('bounds emitted samples and preserves key points on worst-case low-gravity drag runs', () => {
+    const params: ProjectileParams = {
+      v0: 100,
+      angleDeg: 85,
+      y0: 100,
+      gravity: 0.5,
+      dragCoeff: 0.001,
+    };
+
+    const result = simulateProjectile(params);
+    expect(result.truncated).toBe(false);
+    expect(result.samples.length).toBeGreaterThan(2);
+    expect(result.samples.length).toBeLessThanOrEqual(600);
+
+    // Key points: t = 0, peak matching metrics.maxHeight, and impact at y = 0.
+    expect(result.samples[0].t).toBe(0);
+    expect(result.samples[0].y).toBe(params.y0);
+    expect(result.samples[result.samples.length - 1].y).toBe(0);
+    expect(result.samples[result.samples.length - 1].t).toBe(result.metrics.flightTime);
+
+    let peakSample = result.samples[0];
+    for (let i = 1; i < result.samples.length; i++) {
+      expect(result.samples[i].t).toBeGreaterThan(result.samples[i - 1].t);
+      if (result.samples[i].y > peakSample.y) {
+        peakSample = result.samples[i];
+      }
+    }
+    expect(Math.abs(peakSample.y - result.metrics.maxHeight)).toBeLessThan(1e-2);
+
+    // Specific mechanical energy must decrease monotonically across emitted samples.
+    let prevEnergy =
+      0.5 * result.samples[0].speed * result.samples[0].speed +
+      params.gravity * result.samples[0].y;
+    for (let i = 1; i < result.samples.length; i++) {
+      const s = result.samples[i];
+      const energy = 0.5 * s.speed * s.speed + params.gravity * s.y;
+      expect(energy).toBeLessThanOrEqual(prevEnergy + 1e-9);
+      prevEnergy = energy;
+    }
+  });
+
+  it('matches a fine dt=0.001 reference within 1e-3 across valid UI gravity and drag settings', () => {
+    const cases: ProjectileParams[] = [
+      { v0: 100, angleDeg: 85, y0: 100, gravity: 0.5, dragCoeff: 0.001 },
+      { v0: 100, angleDeg: 45, y0: 0, gravity: 1.62, dragCoeff: 0.001 },
+      { v0: 35, angleDeg: 45, y0: 10, gravity: 9.81, dragCoeff: 0.02 },
+      { v0: 100, angleDeg: 45, y0: 0, gravity: 9.81, dragCoeff: 0.1 },
+      { v0: 60, angleDeg: 30, y0: 50, gravity: 0.5, dragCoeff: 0.05 },
+    ];
+
+    for (const params of cases) {
+      const result = simulateProjectile(params);
+      const ref = simulateProjectile(params, { dt: 0.001, maxSteps: 500_000 });
+
+      expect(result.truncated).toBe(false);
+      expect(result.samples.length).toBeLessThanOrEqual(600);
+      expect(Number.isFinite(result.metrics.range)).toBe(true);
+      expect(Number.isFinite(result.metrics.maxHeight)).toBe(true);
+      expect(Number.isFinite(result.metrics.flightTime)).toBe(true);
+      expect(Number.isFinite(result.metrics.timeToPeak)).toBe(true);
+      expect(Number.isFinite(result.metrics.impactSpeed)).toBe(true);
+
+      expect(Math.abs(result.metrics.range - ref.metrics.range)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.maxHeight - ref.metrics.maxHeight)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.flightTime - ref.metrics.flightTime)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.timeToPeak - ref.metrics.timeToPeak)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.impactSpeed - ref.metrics.impactSpeed)).toBeLessThan(1e-3);
+
+      let maxSampleY = 0;
+      for (const s of result.samples) {
+        if (s.y > maxSampleY) {
+          maxSampleY = s.y;
+        }
+      }
+      expect(Math.abs(maxSampleY - result.metrics.maxHeight)).toBeLessThan(1e-2);
+    }
+  });
+
+  it('remains stable, accurate, and monotonically dissipative under high-drag low-gravity launches', () => {
+    const highDragCases: ProjectileParams[] = [
+      { v0: 100, angleDeg: 45, y0: 0, gravity: 0.5, dragCoeff: 0.1 },
+      { v0: 100, angleDeg: 85, y0: 100, gravity: 0.5, dragCoeff: 0.1 },
+      { v0: 100, angleDeg: 0, y0: 100, gravity: 0.5, dragCoeff: 0.1 },
+    ];
+
+    for (const params of highDragCases) {
+      const result = simulateProjectile(params);
+      const ref = simulateProjectile(params, { dt: 0.001, maxSteps: 500_000 });
+
+      expect(result.truncated).toBe(false);
+      expect(result.samples.length).toBeLessThanOrEqual(600);
+      expect(result.samples[0].t).toBe(0);
+      expect(result.samples[result.samples.length - 1].y).toBe(0);
+
+      expect(Math.abs(result.metrics.range - ref.metrics.range)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.maxHeight - ref.metrics.maxHeight)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.flightTime - ref.metrics.flightTime)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.timeToPeak - ref.metrics.timeToPeak)).toBeLessThan(1e-3);
+      expect(Math.abs(result.metrics.impactSpeed - ref.metrics.impactSpeed)).toBeLessThan(1e-3);
+
+      let prevEnergy = Infinity;
+      for (const s of result.samples) {
+        expect(Number.isFinite(s.x)).toBe(true);
+        expect(Number.isFinite(s.y)).toBe(true);
+        expect(Number.isFinite(s.vx)).toBe(true);
+        expect(Number.isFinite(s.vy)).toBe(true);
+        expect(Number.isFinite(s.speed)).toBe(true);
+        const energy = 0.5 * s.speed * s.speed + params.gravity * s.y;
+        expect(energy).toBeLessThanOrEqual(prevEnergy + 1e-9);
+        prevEnergy = energy;
+      }
+    }
+  });
+
+  it('preserves un-decimated per-step emission when explicit dt or maxSteps is supplied with drag', () => {
+    const params: ProjectileParams = {
+      v0: 45,
+      angleDeg: 45,
+      y0: 5,
+      gravity: 9.81,
+      dragCoeff: 0.02,
+    };
+
+    const explicitDt = simulateProjectile(params, { dt: 0.002 });
+    expect(explicitDt.truncated).toBe(false);
+    expect(explicitDt.samples.length).toBeGreaterThan(600);
+    expect(explicitDt.samples[1].t).toBeCloseTo(0.002, 12);
+
+    const explicitMaxSteps = simulateProjectile(params, { maxSteps: 10 });
+    expect(explicitMaxSteps.truncated).toBe(true);
+    expect(explicitMaxSteps.samples).toHaveLength(11);
+  });
+
   it('exports parameter definitions and the 4 educational presets', () => {
     expect(PROJECTILE_PARAMETER_DEFS).toHaveLength(5);
     expect(PROJECTILE_PARAMETER_DEFS.map((d) => d.id)).toEqual([
