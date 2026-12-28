@@ -221,4 +221,185 @@ describe('damped harmonic oscillator physics engine', () => {
       }
     }
   });
+
+  it('matches high-resolution RK4 (dt <= 1e-4) within 1e-8 across all four regimes and near-critical transitions', () => {
+    const m = 1;
+    const k = 16;
+    const cCritical = 2 * Math.sqrt(m * k); // 8
+
+    const cases: Array<{ label: string; params: OscillatorParams }> = [
+      {
+        label: 'undamped (zeta = 0)',
+        params: { mass: m, stiffness: k, damping: 0, x0: 2, v0: -1.5, duration: 4 },
+      },
+      {
+        label: 'underdamped (zeta = 0.15)',
+        params: {
+          mass: m,
+          stiffness: k,
+          damping: 0.15 * cCritical,
+          x0: 2,
+          v0: -1.5,
+          duration: 4,
+        },
+      },
+      {
+        label: 'near-critical underdamped (zeta = 0.9995)',
+        params: {
+          mass: m,
+          stiffness: k,
+          damping: 0.9995 * cCritical,
+          x0: 2,
+          v0: -1.5,
+          duration: 4,
+        },
+      },
+      {
+        label: 'critically damped (zeta = 1.0)',
+        params: {
+          mass: m,
+          stiffness: k,
+          damping: cCritical,
+          x0: 2,
+          v0: -1.5,
+          duration: 4,
+        },
+      },
+      {
+        label: 'near-critical overdamped (zeta = 1.0005)',
+        params: {
+          mass: m,
+          stiffness: k,
+          damping: 1.0005 * cCritical,
+          x0: 2,
+          v0: -1.5,
+          duration: 4,
+        },
+      },
+      {
+        label: 'overdamped (zeta = 2.0)',
+        params: {
+          mass: m,
+          stiffness: k,
+          damping: 2 * cCritical,
+          x0: 2,
+          v0: -1.5,
+          duration: 4,
+        },
+      },
+      {
+        label: 'stiff overdamped (m = 0.1, k = 100, c = 25)',
+        params: {
+          mass: 0.1,
+          stiffness: 100,
+          damping: 25,
+          x0: 2,
+          v0: 0,
+          duration: 4,
+        },
+      },
+    ];
+
+    for (const { params } of cases) {
+      const analytical = simulateOscillator(params);
+      const subSteps = Math.max(1, Math.ceil(analytical.dt / 1e-4));
+      const rk4Dt = analytical.dt / subSteps;
+      const intervals = analytical.samples.length - 1;
+      const rk4 = simulateOscillator(params, {
+        dt: rk4Dt,
+        maxSteps: intervals * subSteps + 10,
+      });
+
+      expect(analytical.samples[0].t).toBe(0);
+      expect(analytical.samples[intervals].t).toBe(params.duration);
+
+      for (let i = 0; i <= intervals; i++) {
+        const aSample = analytical.samples[i];
+        const rSample = rk4.samples[i * subSteps];
+        expect(Math.abs(aSample.t - rSample.t)).toBeLessThan(1e-10);
+        expect(Math.abs(aSample.x - rSample.x)).toBeLessThan(1e-8);
+        expect(Math.abs(aSample.v - rSample.v)).toBeLessThan(1e-8);
+      }
+    }
+  });
+
+  it('clamps analytical sample count between 400 and 1,200 intervals and conserves undamped energy within 1e-12', () => {
+    const stiffUnderdamped: OscillatorParams = {
+      mass: 0.1,
+      stiffness: 100,
+      damping: 1.2,
+      x0: 2,
+      v0: 0,
+      duration: 30,
+    };
+    const stiffResult = simulateOscillator(stiffUnderdamped);
+    expect(stiffResult.samples.length).toBeGreaterThanOrEqual(401);
+    expect(stiffResult.samples.length).toBeLessThanOrEqual(1_201);
+    expect(stiffResult.samples[0].t).toBe(0);
+    expect(stiffResult.samples[stiffResult.samples.length - 1].t).toBe(
+      stiffUnderdamped.duration,
+    );
+
+    const stiffUndamped: OscillatorParams = {
+      mass: 0.1,
+      stiffness: 100,
+      damping: 0,
+      x0: 2,
+      v0: 0,
+      duration: 30,
+    };
+    const undampedResult = simulateOscillator(stiffUndamped);
+    expect(undampedResult.samples.length).toBeLessThanOrEqual(1_201);
+    const e0 = undampedResult.metrics.initialEnergy;
+    for (const sample of undampedResult.samples) {
+      const relEnergyDrift = Math.abs(sample.totalEnergy - e0) / e0;
+      expect(relEnergyDrift).toBeLessThan(1e-12);
+    }
+
+    const stiffOverdamped: OscillatorParams = {
+      mass: 0.1,
+      stiffness: 100,
+      damping: 25,
+      x0: 2,
+      v0: 0,
+      duration: 30,
+    };
+    const overdampedResult = simulateOscillator(stiffOverdamped);
+    expect(overdampedResult.samples.length).toBe(401);
+    for (const sample of overdampedResult.samples) {
+      expect(Number.isFinite(sample.x)).toBe(true);
+      expect(Number.isFinite(sample.v)).toBe(true);
+      expect(sample.x).toBeGreaterThanOrEqual(0);
+      expect(Object.is(sample.x, -0)).toBe(false);
+    }
+
+    // Empty options object still uses the bounded analytical fast path.
+    const emptyOptsResult = simulateOscillator(stiffUnderdamped, {});
+    expect(emptyOptsResult.samples.length).toBeLessThanOrEqual(1_201);
+  });
+
+  it('falls back to RK4 integration when options.dt or options.maxSteps is provided', () => {
+    const params: OscillatorParams = {
+      mass: 1,
+      stiffness: 16,
+      damping: 0.4,
+      x0: 1.5,
+      v0: 0,
+      duration: 20,
+    };
+
+    const withBoth = simulateOscillator(params, {
+      dt: params.duration / 19_999,
+      maxSteps: 20_000,
+    });
+    expect(withBoth.samples.length).toBeGreaterThanOrEqual(20_000);
+
+    const withDtOnly = simulateOscillator(params, { dt: 0.002 });
+    expect(withDtOnly.samples.length).toBe(10_001);
+    expect(withDtOnly.dt).toBeCloseTo(0.002, 12);
+
+    const withMaxStepsOnly = simulateOscillator(params, { maxSteps: 500 });
+    expect(withMaxStepsOnly.samples.length).toBe(501);
+    expect(withMaxStepsOnly.dt).toBeCloseTo(params.duration / 500, 12);
+  });
 });
