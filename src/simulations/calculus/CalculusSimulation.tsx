@@ -31,6 +31,7 @@ import { getSimulationById } from '../../simulations/registry';
 import { useAppStore } from '../../store/useAppStore';
 import { CalculusCanvas } from '../../components/canvas/CalculusCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
+import { VisualToggle } from '../../components/common/VisualToggle';
 import { WorksheetExportFallback } from '../../components/common/WorksheetExportFallback';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import type { WorksheetMetadata } from '../../utils/worksheetCore';
@@ -152,41 +153,6 @@ function MetricCard({ label, symbolLatex, value, subvalue, testId }: MetricCardP
         </div>
       ) : null}
     </div>
-  );
-}
-
-interface QuickToggleProps {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  label: string;
-  icon: typeof TrendingUp;
-}
-
-function QuickToggle({ checked, onChange, label, icon: Icon }: QuickToggleProps) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="nb-theme-transition inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium hover:opacity-90"
-      style={
-        checked
-          ? {
-              backgroundColor: 'var(--nb-accent-soft)',
-              borderColor: 'var(--nb-accent)',
-              color: 'var(--nb-accent)',
-            }
-          : {
-              backgroundColor: 'var(--nb-surface)',
-              borderColor: 'var(--nb-border)',
-              color: 'var(--nb-text-muted)',
-            }
-      }
-    >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>{label}</span>
-    </button>
   );
 }
 
@@ -557,23 +523,26 @@ export function CalculusSimulation() {
             role="group"
             aria-label="Livelli visivi"
           >
-            <QuickToggle
+            <VisualToggle
               checked={showTangent}
               onChange={setShowTangent}
               label="Mostra tangente"
               icon={TrendingUp}
+              variant="pill"
             />
-            <QuickToggle
+            <VisualToggle
               checked={showRiemann}
               onChange={setShowRiemann}
               label="Mostra area Riemann"
               icon={BarChart3}
+              variant="pill"
             />
-            <QuickToggle
+            <VisualToggle
               checked={showDerivative}
               onChange={setShowDerivative}
               label="Mostra curva f'(x)"
               icon={LineChart}
+              variant="pill"
             />
           </div>
         </div>

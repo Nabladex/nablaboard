@@ -125,17 +125,42 @@ describe('CalculusSimulation', () => {
     expect(screen.getByTestId('metric-exact-integral')).toBeInTheDocument();
   });
 
-  it("toggles derivative curve f'(x) without errors", () => {
+  it("toggles visual layer switches with sliding thumb alignment in pill variant", () => {
     render(<CalculusSimulation />);
 
+    const tangentToggle = screen.getByRole('switch', { name: /Mostra tangente/i });
+    const riemannToggle = screen.getByRole('switch', { name: /Mostra area Riemann/i });
     const derivativeToggle = screen.getByRole('switch', { name: /Mostra curva f'\(x\)/i });
+
+    const getTrack = (toggle: HTMLElement) => {
+      const track = toggle.querySelector('span[aria-hidden="true"]');
+      expect(track).toBeInstanceOf(HTMLElement);
+      return track as HTMLElement;
+    };
+
+    expect(tangentToggle).toHaveAttribute('aria-checked', 'true');
+    expect(tangentToggle).toHaveClass('rounded-full');
+    expect(getTrack(tangentToggle).style.justifyContent).toBe('flex-end');
+
+    expect(riemannToggle).toHaveAttribute('aria-checked', 'true');
+    expect(riemannToggle).toHaveClass('rounded-full');
+    expect(getTrack(riemannToggle).style.justifyContent).toBe('flex-end');
+
     expect(derivativeToggle).toHaveAttribute('aria-checked', 'false');
+    expect(derivativeToggle).toHaveClass('rounded-full');
+    expect(getTrack(derivativeToggle).style.justifyContent).toBe('flex-start');
 
     fireEvent.click(derivativeToggle);
     expect(derivativeToggle).toHaveAttribute('aria-checked', 'true');
+    expect(getTrack(derivativeToggle).style.justifyContent).toBe('flex-end');
 
     fireEvent.click(derivativeToggle);
     expect(derivativeToggle).toHaveAttribute('aria-checked', 'false');
+    expect(getTrack(derivativeToggle).style.justifyContent).toBe('flex-start');
+
+    fireEvent.click(tangentToggle);
+    expect(tangentToggle).toHaveAttribute('aria-checked', 'false');
+    expect(getTrack(tangentToggle).style.justifyContent).toBe('flex-start');
   });
 
   it('adjusts tangent point x₀ with keyboard arrows in fullscreen mode when right panel is hidden', () => {
