@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import katex from 'katex';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as katexLoader from '../../utils/katexLoader';
-import { MathFormula } from './MathFormula';
+import { MathFormula, MemoizedMathFormula } from './MathFormula';
 
 const PARABOLIC_LATEX = 'y(x) = x \\tan(\\theta) - \\frac{g x^2}{2 v_0^2 \\cos^2(\\theta)}';
 
@@ -84,5 +84,79 @@ describe('MathFormula & KaTeX', () => {
     const fallback = await screen.findByRole('status');
     expect(fallback).toBeInTheDocument();
     expect(fallback).toHaveTextContent('errore LaTeX');
+  });
+
+  it('skips re-rendering when wrapped in React.memo and props are unchanged', async () => {
+    await katexLoader.loadKatex();
+    const innerSpy = vi.spyOn(
+      MemoizedMathFormula as unknown as { type: (...args: unknown[]) => unknown },
+      'type',
+    );
+
+    const { rerender } = render(<MathFormula formula="f(x) = x^2" className="text-xs" />);
+    expect(innerSpy).toHaveBeenCalledTimes(1);
+
+    rerender(<MathFormula formula="f(x) = x^2" className="text-xs" />);
+    expect(innerSpy).toHaveBeenCalledTimes(1);
+
+    rerender(<MathFormula formula="f(x) = x^3" className="text-xs" />);
+    expect(innerSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('throttles dynamic KaTeX renders during active drag and flushes immediately on release', async () => {
+    vi.useFakeTimers();
+    try {
+      const loadedKatex = await katexLoader.loadKatex();
+      const renderSpy = vi.spyOn(loadedKatex, 'renderToString');
+
+      const { container, rerender } = render(
+        <MathFormula formula="y = 0" throttleMs={100} isThrottled={false} />,
+      );
+      renderSpy.mockClear();
+
+      // Simulate 54 rapid frames (~900 ms at 60Hz) while actively dragging
+      for (let i = 1; i <= 54; i += 1) {
+        act(() => {
+          vi.advanceTimersByTime(16);
+        });
+        rerender(<MathFormula formula={`y = ${i}x`} throttleMs={100} isThrottled={true} />);
+      }
+
+      expect(renderSpy.mock.calls.length).toBeLessThanOrEqual(10);
+
+      // Release drag: must flush the exact final formula immediately without waiting for timer
+      rerender(<MathFormula formula="y = 54x" throttleMs={100} isThrottled={false} />);
+      expect(renderSpy).toHaveBeenLastCalledWith('y = 54x', expect.any(Object));
+      expect(container.textContent).toContain('54');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes a pending throttled formula after the trailing interval when paused mid-drag', async () => {
+    vi.useFakeTimers();
+    try {
+      const loadedKatex = await katexLoader.loadKatex();
+      const renderSpy = vi.spyOn(loadedKatex, 'renderToString');
+
+      const { rerender } = render(
+        <MathFormula formula="y = 0" throttleMs={100} isThrottled={false} />,
+      );
+      renderSpy.mockClear();
+
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      rerender(<MathFormula formula="y = 7x" throttleMs={100} isThrottled={true} />);
+      expect(renderSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+      expect(renderSpy).toHaveBeenLastCalledWith('y = 7x', expect.any(Object));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
