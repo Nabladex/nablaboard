@@ -39,8 +39,11 @@ function EnergyRow({ label, symbolLatex, value, ratio, barColor, testId }: BarRo
         </span>
       </div>
       <div
-        className="h-2.5 w-full overflow-hidden rounded-full"
-        style={{ backgroundColor: 'var(--nb-surface-muted)' }}
+        className="h-2.5 w-full overflow-hidden rounded-full border"
+        style={{
+          backgroundColor: 'var(--nb-surface-muted)',
+          borderColor: 'var(--nb-control-border)',
+        }}
         role="progressbar"
         aria-label={`Energia ${label}`}
         aria-valuemin={0}

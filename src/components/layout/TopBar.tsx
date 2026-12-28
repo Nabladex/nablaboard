@@ -36,7 +36,7 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
           aria-label={isSidebarOpen ? 'Chiudi barra laterale' : 'Apri barra laterale'}
           className="nb-theme-transition inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{
-            borderColor: 'var(--nb-border)',
+            borderColor: 'var(--nb-control-border)',
             backgroundColor: 'var(--nb-surface-muted)',
             color: 'var(--nb-text)',
             outlineColor: 'var(--nb-accent)',
@@ -92,7 +92,7 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
           }
           className="nb-theme-transition inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-3"
           style={{
-            borderColor: 'var(--nb-border)',
+            borderColor: 'var(--nb-control-border)',
             backgroundColor: 'var(--nb-surface-muted)',
             color: 'var(--nb-text)',
             outlineColor: 'var(--nb-accent)',

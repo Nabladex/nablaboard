@@ -78,7 +78,8 @@ describe('EnergyBarPanel', () => {
 
     for (const bar of bars) {
       const track = screen.getByRole('progressbar', { name: `Energia ${bar.label}` });
-      expect(track).toHaveClass('h-2.5', 'w-full', 'overflow-hidden', 'rounded-full');
+      expect(track).toHaveClass('h-2.5', 'w-full', 'overflow-hidden', 'rounded-full', 'border');
+      expect(track.style.borderColor).toBe('var(--nb-control-border)');
       expect(track).toHaveAttribute('aria-valuemin', '0');
       expect(track).toHaveAttribute('aria-valuemax', '100');
       expect(track).toHaveAttribute('aria-valuenow', bar.expectedValueNow);
