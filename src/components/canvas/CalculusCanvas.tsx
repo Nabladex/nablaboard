@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import {
   worldToCanvas,
 } from './viewport';
 import { useCanvasPalette } from './palette';
+import { syncCanvasDimensions } from './trajectoryBuffers';
 
 export interface CalculusCanvasProps {
   simulation: CalculusSimulationResult;
@@ -86,6 +88,28 @@ const RIEMANN_METHOD_LABELS: Record<CalculusSimulationResult['params']['riemannM
   trapezoid: 'trapezi',
 };
 
+const FONT_MONO =
+  '11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+const FONT_LABEL =
+  '600 11px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
+function getCanvas2dContext(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
+  if (!canvas || typeof canvas.getContext !== 'function') {
+    return null;
+  }
+  try {
+    return canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+}
+
+function getDevicePixelRatio(): number {
+  return typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+    ? Math.max(1, window.devicePixelRatio)
+    : 1;
+}
+
 export function CalculusCanvas({
   simulation,
   theme,
@@ -99,7 +123,8 @@ export function CalculusCanvas({
   className = '',
 }: CalculusCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dynamicCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDraggingRef = useRef(false);
   const cachedRectRef = useRef<DOMRect | null>(null);
   const pendingPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
@@ -187,8 +212,8 @@ export function CalculusCanvas({
   }, [simulation.tangent.x0]);
 
   useEffect(() => {
-    if (isDraggingRef.current && canvasRef.current) {
-      cachedRectRef.current = canvasRef.current.getBoundingClientRect();
+    if (isDraggingRef.current && dynamicCanvasRef.current) {
+      cachedRectRef.current = dynamicCanvasRef.current.getBoundingClientRect();
     } else {
       cachedRectRef.current = null;
     }
@@ -225,10 +250,10 @@ export function CalculusCanvas({
 
   const updateXFromClient = useCallback(
     (clientX: number, clientY: number) => {
-      if (!onChangeXPoint || !canvasRef.current) {
+      if (!onChangeXPoint || !dynamicCanvasRef.current) {
         return;
       }
-      const rect = cachedRectRef.current ?? canvasRef.current.getBoundingClientRect();
+      const rect = cachedRectRef.current ?? dynamicCanvasRef.current.getBoundingClientRect();
       if (isDraggingRef.current) {
         cachedRectRef.current = rect;
       }
@@ -307,7 +332,7 @@ export function CalculusCanvas({
       pendingPointerRef.current = null;
       isDraggingRef.current = true;
       setIsDragging(true);
-      cachedRectRef.current = canvasRef.current?.getBoundingClientRect() ?? null;
+      cachedRectRef.current = dynamicCanvasRef.current?.getBoundingClientRect() ?? null;
       if (typeof event.currentTarget.setPointerCapture === 'function') {
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -371,32 +396,16 @@ export function CalculusCanvas({
     }
   }, []);
 
-  // Main Canvas 2D drawing routine
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof canvas.getContext !== 'function') {
-      return;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
+  // Static background layer: surface, grid, axes, Riemann partitions, f'(x), f(x), frame, ticks, labels, legend
+  useLayoutEffect(() => {
+    const canvas = staticCanvasRef.current;
+    const ctx = getCanvas2dContext(canvas);
+    if (!canvas || !ctx) {
       return;
     }
 
-    const dpr =
-      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
-        ? Math.max(1, window.devicePixelRatio)
-        : 1;
-
-    const targetW = Math.max(1, Math.round(size.width));
-    const targetH = Math.max(1, Math.round(size.height));
-    const pixelW = Math.round(targetW * dpr);
-    const pixelH = Math.round(targetH * dpr);
-    if (canvas.width !== pixelW) {
-      canvas.width = pixelW;
-    }
-    if (canvas.height !== pixelH) {
-      canvas.height = pixelH;
-    }
+    const dpr = getDevicePixelRatio();
+    syncCanvasDimensions(canvas, size.width, size.height, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const { bounds, margins, plotWidth, plotHeight } = viewport;
@@ -418,14 +427,9 @@ export function CalculusCanvas({
     const tangentColor = palette.accentSecondary;
 
     // 1. Clear surface
-    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.clearRect(0, 0, size.width, size.height);
     ctx.fillStyle = palette.surface;
-    ctx.fillRect(0, 0, targetW, targetH);
-
-    const fontMono =
-      '11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
-    const fontLabel =
-      '600 11px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillRect(0, 0, size.width, size.height);
 
     // 2. Grid lines
     const xTicks = computeNiceTicks(bounds.minX, bounds.maxX, Math.max(4, Math.floor(plotWidth / 80)));
@@ -474,11 +478,12 @@ export function CalculusCanvas({
     }
 
     // 4. Riemann partitions (rectangles or trapezoids)
-    if (showRiemann && simulation.integral.partitions.length > 0) {
+    const partitions = simulation.integral.partitions;
+    if (showRiemann && partitions.length > 0) {
       const method = simulation.params.riemannMethod;
       const zeroY = origin.py;
 
-      for (const part of simulation.integral.partitions) {
+      for (const part of partitions) {
         const pLeft = worldToCanvas(viewport, part.xLeft, 0);
         const pRight = worldToCanvas(viewport, part.xRight, 0);
         const leftPx = Math.min(pLeft.px, pRight.px);
@@ -540,7 +545,7 @@ export function CalculusCanvas({
           ctx.strokeRect(leftPx, rectTop, rectW, rectH);
 
           // Small sample dot on the chosen evaluation point
-          if (simulation.integral.partitions.length <= 28) {
+          if (partitions.length <= 28) {
             const samplePt = worldToCanvas(viewport, part.sampleX, part.height);
             ctx.beginPath();
             ctx.arc(samplePt.px, samplePt.py, 2.2, 0, Math.PI * 2);
@@ -567,14 +572,15 @@ export function CalculusCanvas({
     }
 
     // 5. Optional derivative curve f'(x) (dashed)
-    if (showDerivative && simulation.samples.length > 1) {
+    const samples = simulation.samples;
+    if (showDerivative && samples.length > 1) {
       ctx.save();
       ctx.strokeStyle = derivativeColor;
       ctx.lineWidth = 1.9;
       ctx.setLineDash([6, 5]);
       ctx.beginPath();
       let started = false;
-      for (const s of simulation.samples) {
+      for (const s of samples) {
         if (!Number.isFinite(s.derivative)) {
           started = false;
           continue;
@@ -592,7 +598,7 @@ export function CalculusCanvas({
     }
 
     // 6. Main function curve f(x)
-    if (simulation.samples.length > 1) {
+    if (samples.length > 1) {
       ctx.save();
       ctx.strokeStyle = palette.accent;
       ctx.lineWidth = 2.6;
@@ -600,7 +606,7 @@ export function CalculusCanvas({
       ctx.lineCap = 'round';
       ctx.beginPath();
       let started = false;
-      for (const s of simulation.samples) {
+      for (const s of samples) {
         if (!Number.isFinite(s.y)) {
           started = false;
           continue;
@@ -617,109 +623,6 @@ export function CalculusCanvas({
       ctx.restore();
     }
 
-    // 7. Tangent line, slope triangle, and interactive point handle
-    if (showTangent) {
-      const { x0, y0, slope, intercept } = simulation.tangent;
-      if (Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(slope)) {
-        const yLeftLine = slope * bounds.minX + intercept;
-        const yRightLine = slope * bounds.maxX + intercept;
-        const lineStart = worldToCanvas(viewport, bounds.minX, yLeftLine);
-        const lineEnd = worldToCanvas(viewport, bounds.maxX, yRightLine);
-
-        // Full tangent line
-        ctx.save();
-        ctx.strokeStyle = tangentColor;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(lineStart.px, lineStart.py);
-        ctx.lineTo(lineEnd.px, lineEnd.py);
-        ctx.stroke();
-        ctx.restore();
-
-        // Slope triangle (Δx = 1 in world units, scaled down if plot is tight)
-        const worldSpanX = bounds.maxX - bounds.minX;
-        const dxWorld = worldSpanX > 8 ? 1 : Math.max(0.4, Number((worldSpanX * 0.12).toFixed(1)));
-        const dyWorld = slope * dxWorld;
-        const p0 = worldToCanvas(viewport, x0, y0);
-        const p1 = worldToCanvas(viewport, x0 + dxWorld, y0);
-        const p2 = worldToCanvas(viewport, x0 + dxWorld, y0 + dyWorld);
-
-        if (Math.abs(p2.py - p1.py) > 6 && Math.abs(p1.px - p0.px) > 12) {
-          ctx.save();
-          ctx.fillStyle = colorWithAlpha(tangentColor, theme === 'chalkboard' ? 0.18 : 0.12);
-          ctx.strokeStyle = colorWithAlpha(tangentColor, 0.72);
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.moveTo(p0.px, p0.py);
-          ctx.lineTo(p1.px, p1.py);
-          ctx.lineTo(p2.px, p2.py);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Guide line from x0 on x-axis to point on curve
-        ctx.save();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = colorWithAlpha(palette.textMuted, 0.45);
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(p0.px, origin.py);
-        ctx.lineTo(p0.px, p0.py);
-        ctx.stroke();
-        ctx.restore();
-
-        // Outer halo for interactive handle
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(p0.px, p0.py, isDragging ? 11 : 9, 0, Math.PI * 2);
-        ctx.fillStyle = colorWithAlpha(tangentColor, isDragging ? 0.28 : 0.18);
-        ctx.fill();
-
-        // Inner handle dot
-        ctx.beginPath();
-        ctx.arc(p0.px, p0.py, 5.2, 0, Math.PI * 2);
-        ctx.fillStyle = tangentColor;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = palette.surface;
-        ctx.stroke();
-        ctx.restore();
-
-        // Slope pill label m = f'(x₀)
-        const slopeLabel = `m = f'(${formatTick(x0)}) = ${slope.toFixed(2)}`;
-        ctx.save();
-        ctx.font = fontLabel;
-        const textWidth = ctx.measureText(slopeLabel).width;
-        const pillW = textWidth + 14;
-        const pillH = 22;
-        let pillX = p0.px + 12;
-        let pillY = p0.py - 30;
-        if (pillX + pillW > margins.left + plotWidth - 4) {
-          pillX = p0.px - pillW - 12;
-        }
-        if (pillY < margins.top + 4) {
-          pillY = p0.py + 14;
-        }
-
-        ctx.fillStyle = palette.surface;
-        ctx.strokeStyle = colorWithAlpha(tangentColor, 0.75);
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.roundRect(pillX, pillY, pillW, pillH, 6);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = palette.text;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(slopeLabel, pillX + 7, pillY + pillH / 2 + 0.5);
-        ctx.restore();
-      }
-    }
-
     ctx.restore();
 
     // 8. Plot frame border
@@ -728,7 +631,7 @@ export function CalculusCanvas({
     ctx.strokeRect(margins.left, margins.top, plotWidth, plotHeight);
 
     // 9. Axis ticks and labels
-    ctx.font = fontMono;
+    ctx.font = FONT_MONO;
     ctx.fillStyle = palette.textMuted;
 
     ctx.textAlign = 'center';
@@ -760,7 +663,7 @@ export function CalculusCanvas({
     }
 
     // Small axis names (x, y)
-    ctx.font = fontLabel;
+    ctx.font = FONT_LABEL;
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
@@ -779,7 +682,7 @@ export function CalculusCanvas({
     if (showTangent) {
       legendItems.push({ label: 'Tangente', color: tangentColor });
     }
-    ctx.font = fontLabel;
+    ctx.font = FONT_LABEL;
     let lx = margins.left + 10;
     const ly = margins.top + 12;
     for (const item of legendItems) {
@@ -800,15 +703,159 @@ export function CalculusCanvas({
       lx += 21 + ctx.measureText(item.label).width + 14;
     }
   }, [
-    simulation,
-    theme,
-    palette,
-    viewport,
     size.width,
     size.height,
-    showTangent,
+    viewport,
+    theme,
+    palette,
+    simulation.samples,
+    simulation.integral.partitions,
+    simulation.params.riemannMethod,
+    simulation.params.intervalStart,
+    simulation.params.intervalEnd,
     showRiemann,
     showDerivative,
+    showTangent,
+  ]);
+
+  // Dynamic foreground layer: tangent line, slope triangle, guide line, interactive handle, slope pill
+  useLayoutEffect(() => {
+    const canvas = dynamicCanvasRef.current;
+    const ctx = getCanvas2dContext(canvas);
+    if (!canvas || !ctx) {
+      return;
+    }
+
+    const dpr = getDevicePixelRatio();
+    syncCanvasDimensions(canvas, size.width, size.height, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
+
+    if (!showTangent) {
+      return;
+    }
+
+    const { x0, y0, slope, intercept } = simulation.tangent;
+    if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(slope)) {
+      return;
+    }
+
+    const { bounds, margins, plotWidth, plotHeight } = viewport;
+    const origin = worldToCanvas(viewport, 0, 0);
+    const tangentColor = palette.accentSecondary;
+
+    // 7. Tangent line, slope triangle, and interactive point handle
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(margins.left, margins.top, plotWidth, plotHeight);
+    ctx.clip();
+
+    const yLeftLine = slope * bounds.minX + intercept;
+    const yRightLine = slope * bounds.maxX + intercept;
+    const lineStart = worldToCanvas(viewport, bounds.minX, yLeftLine);
+    const lineEnd = worldToCanvas(viewport, bounds.maxX, yRightLine);
+
+    // Full tangent line
+    ctx.save();
+    ctx.strokeStyle = tangentColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(lineStart.px, lineStart.py);
+    ctx.lineTo(lineEnd.px, lineEnd.py);
+    ctx.stroke();
+    ctx.restore();
+
+    // Slope triangle (Δx = 1 in world units, scaled down if plot is tight)
+    const worldSpanX = bounds.maxX - bounds.minX;
+    const dxWorld = worldSpanX > 8 ? 1 : Math.max(0.4, Number((worldSpanX * 0.12).toFixed(1)));
+    const dyWorld = slope * dxWorld;
+    const p0 = worldToCanvas(viewport, x0, y0);
+    const p1 = worldToCanvas(viewport, x0 + dxWorld, y0);
+    const p2 = worldToCanvas(viewport, x0 + dxWorld, y0 + dyWorld);
+
+    if (Math.abs(p2.py - p1.py) > 6 && Math.abs(p1.px - p0.px) > 12) {
+      ctx.save();
+      ctx.fillStyle = colorWithAlpha(tangentColor, theme === 'chalkboard' ? 0.18 : 0.12);
+      ctx.strokeStyle = colorWithAlpha(tangentColor, 0.72);
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p0.px, p0.py);
+      ctx.lineTo(p1.px, p1.py);
+      ctx.lineTo(p2.px, p2.py);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Guide line from x0 on x-axis to point on curve
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = colorWithAlpha(palette.textMuted, 0.45);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(p0.px, origin.py);
+    ctx.lineTo(p0.px, p0.py);
+    ctx.stroke();
+    ctx.restore();
+
+    // Outer halo for interactive handle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(p0.px, p0.py, isDragging ? 11 : 9, 0, Math.PI * 2);
+    ctx.fillStyle = colorWithAlpha(tangentColor, isDragging ? 0.28 : 0.18);
+    ctx.fill();
+
+    // Inner handle dot
+    ctx.beginPath();
+    ctx.arc(p0.px, p0.py, 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = tangentColor;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.surface;
+    ctx.stroke();
+    ctx.restore();
+
+    // Slope pill label m = f'(x₀)
+    const slopeLabel = `m = f'(${formatTick(x0)}) = ${slope.toFixed(2)}`;
+    ctx.save();
+    ctx.font = FONT_LABEL;
+    const textWidth = ctx.measureText(slopeLabel).width;
+    const pillW = textWidth + 14;
+    const pillH = 22;
+    let pillX = p0.px + 12;
+    let pillY = p0.py - 30;
+    if (pillX + pillW > margins.left + plotWidth - 4) {
+      pillX = p0.px - pillW - 12;
+    }
+    if (pillY < margins.top + 4) {
+      pillY = p0.py + 14;
+    }
+
+    ctx.fillStyle = palette.surface;
+    ctx.strokeStyle = colorWithAlpha(tangentColor, 0.75);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = palette.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(slopeLabel, pillX + 7, pillY + pillH / 2 + 0.5);
+    ctx.restore();
+
+    ctx.restore();
+  }, [
+    size.width,
+    size.height,
+    viewport,
+    theme,
+    palette,
+    showTangent,
+    simulation.tangent,
     isDragging,
   ]);
 
@@ -835,7 +882,12 @@ export function CalculusCanvas({
       }}
     >
       <canvas
-        ref={canvasRef}
+        ref={staticCanvasRef}
+        aria-hidden="true"
+        className="pointer-events-none block h-full w-full rounded-[15px]"
+      />
+      <canvas
+        ref={dynamicCanvasRef}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'slider' : 'img'}
         aria-label={isInteractive ? 'Punto di tangenza x₀ sul grafico' : chartSummary}
@@ -849,7 +901,7 @@ export function CalculusCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        className={`block h-full w-full rounded-[15px] touch-none ${
+        className={`absolute inset-0 block h-full w-full rounded-[15px] touch-none ${
           isInteractive ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
         }`}
       />
