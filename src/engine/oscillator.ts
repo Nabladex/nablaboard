@@ -87,6 +87,10 @@ export interface AnalyticalOscillatorState {
 }
 
 const DEFAULT_MAX_STEPS = 20_000;
+const MIN_ANALYTICAL_INTERVALS = 400;
+const MAX_ANALYTICAL_INTERVALS = 1_200;
+const ANALYTICAL_SAMPLES_PER_PERIOD = 96;
+const SERIES_THRESHOLD = 1e-2;
 const UNDAMPED_EPSILON = 1e-9;
 const CRITICAL_EPSILON = 1e-3;
 const MIN_POSITIVE = 1e-6;
@@ -260,9 +264,198 @@ export function evaluateAnalyticalUnderdamped(
   };
 }
 
+function computeAnalyticalIntervalCount(
+  duration: number,
+  dampedPeriod: number | null,
+): number {
+  if (dampedPeriod === null || !Number.isFinite(dampedPeriod) || dampedPeriod <= 0) {
+    return MIN_ANALYTICAL_INTERVALS;
+  }
+
+  const targetIntervals = Math.ceil(
+    (duration / dampedPeriod) * ANALYTICAL_SAMPLES_PER_PERIOD,
+  );
+  return clamp(
+    targetIntervals,
+    MIN_ANALYTICAL_INTERVALS,
+    MAX_ANALYTICAL_INTERVALS,
+  );
+}
+
+interface AnalyticalContext {
+  omega0: number;
+  omega0Sq: number;
+  gamma: number;
+  delta: number;
+  root: number;
+  slowRoot: number;
+  x0: number;
+  v0: number;
+  velPlusGammaX: number;
+  omega0SqXPlusGammaV: number;
+}
+
+function createAnalyticalContext(
+  mass: number,
+  stiffness: number,
+  damping: number,
+  x0: number,
+  v0: number,
+): AnalyticalContext {
+  const omega0Sq = stiffness / mass;
+  const omega0 = Math.sqrt(omega0Sq);
+  const gamma = damping / (2 * mass);
+  const delta = (omega0 - gamma) * (omega0 + gamma);
+  const root = delta > 0 ? Math.sqrt(delta) : delta < 0 ? Math.sqrt(-delta) : 0;
+  const slowRoot = delta < 0 ? -omega0Sq / (gamma + root) : -gamma;
+
+  return {
+    omega0,
+    omega0Sq,
+    gamma,
+    delta,
+    root,
+    slowRoot,
+    x0,
+    v0,
+    velPlusGammaX: v0 + gamma * x0,
+    omega0SqXPlusGammaV: omega0Sq * x0 + gamma * v0,
+  };
+}
+
 /**
- * Numerically simulates a damped harmonic oscillator over [0, duration]
- * using classical 4th-order Runge-Kutta integration (`rk4Step`).
+ * Evaluates the closed-form analytical basis functions C(t) and S(t) such that:
+ *   x(t) = x0 * C(t) + (v0 + γ * x0) * S(t)
+ *   v(t) = v0 * C(t) - (ω₀² * x0 + γ * v0) * S(t)
+ * across all four damping regimes with numerically stable series expansions
+ * near critical damping (ζ ≈ 1) and overflow-safe decaying exponentials for
+ * stiff overdamped regimes.
+ */
+function evaluateAnalyticalStateFromContext(
+  ctx: AnalyticalContext,
+  t: number,
+): { x: number; v: number } {
+  let cTerm: number;
+  let sTerm: number;
+
+  if (ctx.gamma === 0) {
+    // Undamped regime (ζ = 0): exact trigonometric basis, no exponential decay.
+    const z = ctx.omega0 * t;
+    cTerm = Math.cos(z);
+    if (Math.abs(z) < SERIES_THRESHOLD) {
+      const z2 = z * z;
+      sTerm = t * (1 - z2 / 6 + (z2 * z2) / 120 - (z2 * z2 * z2) / 5040);
+    } else {
+      sTerm = Math.sin(z) / ctx.omega0;
+    }
+  } else if (ctx.delta > 0) {
+    // Underdamped regime (0 < ζ < 1), including near-critical ζ → 1⁻.
+    const decay = Math.exp(-ctx.gamma * t);
+    const z = ctx.root * t;
+    cTerm = decay * Math.cos(z);
+    if (Math.abs(z) < SERIES_THRESHOLD) {
+      const z2 = z * z;
+      sTerm =
+        decay * t * (1 - z2 / 6 + (z2 * z2) / 120 - (z2 * z2 * z2) / 5040);
+    } else {
+      sTerm = (decay * Math.sin(z)) / ctx.root;
+    }
+  } else if (ctx.delta === 0) {
+    // Exact critically damped regime (ζ = 1).
+    const decay = Math.exp(-ctx.gamma * t);
+    cTerm = decay;
+    sTerm = decay * t;
+  } else {
+    // Overdamped regime (ζ > 1), including near-critical ζ → 1⁺ and stiff c >> 2√(mk).
+    const z = ctx.root * t;
+    if (Math.abs(z) < SERIES_THRESHOLD) {
+      const decay = Math.exp(-ctx.gamma * t);
+      const z2 = z * z;
+      cTerm = decay * Math.cosh(z);
+      sTerm =
+        decay * t * (1 + z2 / 6 + (z2 * z2) / 120 + (z2 * z2 * z2) / 5040);
+    } else {
+      const eSlow = Math.exp(ctx.slowRoot * t);
+      const negTwoZ = -2 * z;
+      cTerm = 0.5 * eSlow * (1 + Math.exp(negTwoZ));
+      sTerm = (eSlow * -Math.expm1(negTwoZ)) / (2 * ctx.root);
+    }
+  }
+
+  return {
+    x: normalizeZero(ctx.x0 * cTerm + ctx.velPlusGammaX * sTerm),
+    v: normalizeZero(ctx.v0 * cTerm - ctx.omega0SqXPlusGammaV * sTerm),
+  };
+}
+
+function simulateOscillatorAnalytical(
+  safeParams: OscillatorParams,
+  baseMetrics: OscillatorMetrics,
+): OscillatorSimulationResult {
+  const { mass, stiffness, damping, x0, v0, duration } = safeParams;
+  const { initialEnergy } = baseMetrics;
+  const intervals = computeAnalyticalIntervalCount(
+    duration,
+    baseMetrics.dampedPeriod,
+  );
+  const dt = duration / intervals;
+  const ctx = createAnalyticalContext(mass, stiffness, damping, x0, v0);
+
+  const initialSample = makeSample(
+    0,
+    x0,
+    v0,
+    mass,
+    stiffness,
+    damping,
+    initialEnergy,
+  );
+  const samples: OscillatorSample[] = new Array<OscillatorSample>(intervals + 1);
+  samples[0] = initialSample;
+
+  let maxDisplacement = Math.abs(initialSample.x);
+  let maxSpeed = Math.abs(initialSample.v);
+
+  for (let i = 1; i <= intervals; i++) {
+    const t = i === intervals ? duration : i * dt;
+    const { x, v } = evaluateAnalyticalStateFromContext(ctx, t);
+    const sample = makeSample(
+      t,
+      x,
+      v,
+      mass,
+      stiffness,
+      damping,
+      initialEnergy,
+    );
+    samples[i] = sample;
+
+    maxDisplacement = Math.max(maxDisplacement, Math.abs(sample.x));
+    maxSpeed = Math.max(maxSpeed, Math.abs(sample.v));
+  }
+
+  const lastSample = samples[intervals];
+  const metrics: OscillatorMetrics = {
+    ...baseMetrics,
+    finalEnergy: lastSample.totalEnergy,
+    maxDisplacement: normalizeZero(maxDisplacement),
+    maxSpeed: normalizeZero(maxSpeed),
+  };
+
+  return {
+    params: safeParams,
+    samples,
+    metrics,
+    dt,
+  };
+}
+
+/**
+ * Simulates a damped harmonic oscillator over [0, duration].
+ * Uses the bounded closed-form analytical fast path when both `options.dt`
+ * and `options.maxSteps` are omitted, and falls back to classical 4th-order
+ * Runge-Kutta integration (`rk4StepInPlace`) when explicit integration options
+ * are supplied.
  */
 export function simulateOscillator(
   params: OscillatorParams,
@@ -272,6 +465,10 @@ export function simulateOscillator(
   const { mass, stiffness, damping, x0, v0, duration } = safeParams;
   const baseMetrics = computeOscillatorMetrics(safeParams);
   const { initialEnergy } = baseMetrics;
+
+  if (options?.dt === undefined && options?.maxSteps === undefined) {
+    return simulateOscillatorAnalytical(safeParams, baseMetrics);
+  }
 
   const maxSteps =
     options?.maxSteps !== undefined &&
