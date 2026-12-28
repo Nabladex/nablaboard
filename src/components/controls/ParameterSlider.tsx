@@ -1,6 +1,8 @@
-import { useEffect, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react';
+import { memo, useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react';
 import type { ParameterDefinition } from '../../engine/types';
 import { MathFormula } from '../common/MathFormula';
+
+const MemoMathFormula = memo(MathFormula);
 
 export interface ParameterSliderProps {
   definition: ParameterDefinition;
@@ -35,7 +37,7 @@ function formatValue(value: number, step: number): string {
   return value.toFixed(decimals);
 }
 
-export function ParameterSlider({
+function ParameterSliderInner({
   definition,
   value,
   onChange,
@@ -44,14 +46,12 @@ export function ParameterSlider({
 }: ParameterSliderProps) {
   const { id, label, symbolLatex, unit, min, max, step } = definition;
   const clampedValue = clampValue(value, min, max);
-  const [inputText, setInputText] = useState<string>(() => formatValue(clampedValue, step));
+  const formattedValue = formatValue(clampedValue, step);
+  const [draftText, setDraftText] = useState<string>(formattedValue);
   const [isEditing, setIsEditing] = useState(false);
+  const skipNextBlurCommitRef = useRef(false);
 
-  useEffect(() => {
-    if (!isEditing) {
-      setInputText(formatValue(clampedValue, step));
-    }
-  }, [clampedValue, step, isEditing]);
+  const displayedInputText = isEditing ? draftText : formattedValue;
 
   const inputId = `param-slider-${id}`;
   const numberId = `param-number-${id}`;
@@ -63,7 +63,6 @@ export function ParameterSlider({
     const parsed = Number(event.target.value);
     if (Number.isFinite(parsed)) {
       const next = clampValue(parsed, min, max);
-      setInputText(formatValue(next, step));
       onChange(next);
     }
   };
@@ -71,11 +70,9 @@ export function ParameterSlider({
   const commitNumberInput = (raw: string) => {
     const parsed = Number(raw);
     if (raw.trim() === '' || !Number.isFinite(parsed)) {
-      setInputText(formatValue(clampedValue, step));
       return;
     }
     const next = clampValue(parsed, min, max);
-    setInputText(formatValue(next, step));
     if (next !== value) {
       onChange(next);
     }
@@ -83,7 +80,9 @@ export function ParameterSlider({
 
   const handleNumberChange = (event: ChangeEvent<HTMLInputElement>) => {
     const raw = event.target.value;
-    setInputText(raw);
+    if (isEditing) {
+      setDraftText(raw);
+    }
     const parsed = Number(raw);
     if (raw.trim() !== '' && Number.isFinite(parsed)) {
       onChange(clampValue(parsed, min, max));
@@ -91,11 +90,17 @@ export function ParameterSlider({
   };
 
   const handleNumberFocus = () => {
+    skipNextBlurCommitRef.current = false;
+    setDraftText(formattedValue);
     setIsEditing(true);
   };
 
   const handleNumberBlur = (event: FocusEvent<HTMLInputElement>) => {
     setIsEditing(false);
+    if (skipNextBlurCommitRef.current) {
+      skipNextBlurCommitRef.current = false;
+      return;
+    }
     commitNumberInput(event.target.value);
   };
 
@@ -103,7 +108,9 @@ export function ParameterSlider({
     if (event.key === 'Enter') {
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
-      setInputText(formatValue(clampedValue, step));
+      skipNextBlurCommitRef.current = true;
+      setIsEditing(false);
+      setDraftText(formattedValue);
       event.currentTarget.blur();
     }
   };
@@ -122,7 +129,7 @@ export function ParameterSlider({
           className="flex min-w-0 items-center gap-1.5 font-medium"
         >
           <span className="shrink-0" style={{ color: 'var(--nb-text)' }}>
-            <MathFormula formula={symbolLatex} />
+            <MemoMathFormula formula={symbolLatex} />
           </span>
           <span className="leading-tight" style={{ color: 'var(--nb-text-muted)' }}>
             {label}
@@ -136,7 +143,7 @@ export function ParameterSlider({
             min={min}
             max={max}
             step={step}
-            value={inputText}
+            value={displayedInputText}
             disabled={disabled}
             onChange={handleNumberChange}
             onFocus={handleNumberFocus}
@@ -171,7 +178,7 @@ export function ParameterSlider({
         disabled={disabled}
         onChange={handleRangeChange}
         aria-label={label}
-        aria-valuetext={`${formatValue(clampedValue, step)} ${unit}`.trim()}
+        aria-valuetext={`${formattedValue} ${unit}`.trim()}
         className="nb-slider w-full cursor-pointer disabled:cursor-not-allowed"
         style={{
           accentColor: 'var(--nb-accent)',
@@ -193,4 +200,11 @@ export function ParameterSlider({
       </div>
     </div>
   );
+}
+
+export const MemoizedParameterSlider = memo(ParameterSliderInner);
+MemoizedParameterSlider.displayName = 'ParameterSlider';
+
+export function ParameterSlider(props: ParameterSliderProps) {
+  return <MemoizedParameterSlider {...props} />;
 }

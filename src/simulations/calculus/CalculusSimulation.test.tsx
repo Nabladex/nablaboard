@@ -1,11 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CalculusCanvas } from '../../components/canvas';
+import { MemoizedMathFormula, type MathFormulaProps } from '../../components/common/MathFormula';
+import {
+  MemoizedParameterSlider,
+  type ParameterSliderProps,
+} from '../../components/controls/ParameterSlider';
 import * as calculusBounds from '../../components/canvas/calculusBounds';
 import * as viewportModule from '../../components/canvas/viewport';
 import * as calculusEngine from '../../engine/calculus';
 import { CALCULUS_PRESETS, simulateCalculus } from '../../engine/calculus';
 import { useAppStore } from '../../store/useAppStore';
+import * as katexLoader from '../../utils/katexLoader';
 import { CalculusSimulation } from './CalculusSimulation';
 
 afterEach(() => {
@@ -613,5 +620,215 @@ describe('CalculusSimulation', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(exportBtn);
+  });
+
+  it('React Profiler regression: 54 xPoint pointer drag frames isolate renders and throttle KaTeX with exact final tangent LaTeX', async () => {
+    vi.useFakeTimers();
+    try {
+      const loadedKatex = await katexLoader.loadKatex();
+
+      const sliderRendersById = new Map<string, number>();
+      const origSliderFn = (
+        MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown }
+      ).type;
+      vi.spyOn(
+        MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown },
+        'type',
+      ).mockImplementation((props: ParameterSliderProps) => {
+        sliderRendersById.set(
+          props.definition.id,
+          (sliderRendersById.get(props.definition.id) ?? 0) + 1,
+        );
+        return origSliderFn(props);
+      });
+
+      let nonTangentMathRenders = 0;
+      const origMathFn = (
+        MemoizedMathFormula as unknown as { type: (props: MathFormulaProps) => unknown }
+      ).type;
+      vi.spyOn(
+        MemoizedMathFormula as unknown as { type: (props: MathFormulaProps) => unknown },
+        'type',
+      ).mockImplementation((props: MathFormulaProps) => {
+        // Tangent formula always starts with "y = " (tangent line equation); all other 16 formulas do not
+        if (!props.formula.startsWith('y = ')) {
+          nonTangentMathRenders += 1;
+        }
+        return origMathFn(props);
+      });
+
+      const katexSpy = vi.spyOn(loadedKatex, 'renderToString');
+
+      let commitCount = 0;
+      render(
+        <Profiler
+          id="calculus-xpoint-drag"
+          onRender={() => {
+            commitCount += 1;
+          }}
+        >
+          <CalculusSimulation />
+        </Profiler>,
+      );
+
+      const canvas = screen.getByRole('slider', {
+        name: 'Punto di tangenza x₀ sul grafico',
+      }) as HTMLCanvasElement;
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(makeCanvasRect(720, 400));
+
+      const rafQueue: FrameRequestCallback[] = [];
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      });
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+      // Reset all counters after initial mount
+      commitCount = 0;
+      sliderRendersById.clear();
+      nonTangentMathRenders = 0;
+      katexSpy.mockClear();
+
+      // Default domain is [-3.25, 4.25] (span 7.5), plotLeft=48, plotWidth=648
+      // Sweep 54 distinct xPoint positions inside the anchor range [-2, 3]
+      const xToClientX = (x: number) => 48 + ((x - -3.25) / 7.5) * 648;
+      const targetXs = Array.from({ length: 54 }, (_, i) => Number((-2 + i * 0.1).toFixed(1)));
+      // Ensure frame 0 differs from initial xPoint = 2
+      expect(targetXs[0]).toBe(-2);
+      expect(targetXs[targetXs.length - 1]).toBe(3.3);
+
+      // Frame 1: pointerDown at targetXs[0]
+      fireEvent.pointerDown(canvas, {
+        pointerId: 1,
+        clientX: xToClientX(targetXs[0]),
+        clientY: 200,
+      });
+
+      // Frames 2..54: 53 rAF-coalesced pointerMove frames at 60Hz (~16.67ms each)
+      for (let i = 1; i < targetXs.length; i += 1) {
+        act(() => {
+          vi.advanceTimersByTime(16);
+        });
+        fireEvent.pointerMove(canvas, {
+          pointerId: 1,
+          clientX: xToClientX(targetXs[i]),
+          clientY: 200,
+        });
+        act(() => {
+          const cb = rafQueue.shift();
+          if (cb) {
+            cb(i * 16.67);
+          }
+        });
+      }
+
+      const katexCallsDuringActiveDrag = katexSpy.mock.calls.length;
+
+      // Release pointer: must flush exact final tangent LaTeX immediately
+      const finalX = targetXs[targetXs.length - 1];
+      fireEvent.pointerUp(canvas, {
+        pointerId: 1,
+        clientX: xToClientX(finalX),
+        clientY: 200,
+      });
+
+      const expectedFinalX = Number(canvas.getAttribute('aria-valuenow'));
+      const expectedEval = calculusEngine.evaluateCalculusFunction(
+        { ...CALCULUS_PRESETS[0].params, xPoint: expectedFinalX },
+        expectedFinalX,
+      );
+      const expectedTangent = calculusEngine.computeTangentLineFromEvaluation(expectedEval);
+
+      // Acceptance criteria assertions:
+      expect(commitCount).toBeLessThanOrEqual(55);
+      expect(sliderRendersById.get('xPoint') ?? 0).toBeLessThanOrEqual(55);
+      expect(sliderRendersById.get('xPoint') ?? 0).toBeGreaterThanOrEqual(50);
+
+      for (const nonXPointKey of ['a', 'b', 'c', 'intervalStart', 'intervalEnd', 'riemannCount']) {
+        expect(sliderRendersById.get(nonXPointKey) ?? 0).toBe(0);
+      }
+
+      expect(nonTangentMathRenders).toBe(0);
+      expect(katexCallsDuringActiveDrag).toBeLessThanOrEqual(10);
+      expect(katexSpy).toHaveBeenLastCalledWith(
+        expectedTangent.equationLatex,
+        expect.any(Object),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('React Profiler regression: 60 a-slider ticks record at most 60 commits and 0 unrelated ParameterSlider renders', () => {
+    const sliderRendersById = new Map<string, number>();
+    const origSliderFn = (
+      MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown }
+    ).type;
+    vi.spyOn(
+      MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown },
+      'type',
+    ).mockImplementation((props: ParameterSliderProps) => {
+      sliderRendersById.set(
+        props.definition.id,
+        (sliderRendersById.get(props.definition.id) ?? 0) + 1,
+      );
+      return origSliderFn(props);
+    });
+
+    let commitCount = 0;
+    render(
+      <Profiler
+        id="calculus-a-slider"
+        onRender={() => {
+          commitCount += 1;
+        }}
+      >
+        <CalculusSimulation />
+      </Profiler>,
+    );
+
+    const aSlider = screen.getByRole('slider', { name: 'Parametro a' });
+
+    // Reset counters after mount
+    commitCount = 0;
+    sliderRendersById.clear();
+
+    for (let i = 1; i <= 60; i += 1) {
+      const nextA = Number((-3 + i * 0.1).toFixed(1));
+      fireEvent.change(aSlider, { target: { value: String(nextA) } });
+    }
+
+    expect(commitCount).toBeLessThanOrEqual(60);
+    expect(sliderRendersById.get('a') ?? 0).toBeLessThanOrEqual(60);
+    expect(sliderRendersById.get('a') ?? 0).toBeGreaterThanOrEqual(59);
+
+    for (const unrelatedKey of ['b', 'c', 'xPoint', 'intervalStart', 'intervalEnd', 'riemannCount']) {
+      expect(sliderRendersById.get(unrelatedKey) ?? 0).toBe(0);
+    }
+  });
+
+  it('synchronizes isolated xPoint on preset selection and exports the latest dragged xPoint to the worksheet', async () => {
+    render(<CalculusSimulation />);
+
+    const xPointSlider = screen.getByRole('slider', { name: 'Punto di tangenza' });
+    fireEvent.change(xPointSlider, { target: { value: '1.5' } });
+    expect(screen.getByTestId('metric-fx0').textContent).toBe(
+      calculusEngine
+        .evaluateCalculusFunction({ ...CALCULUS_PRESETS[0].params, xPoint: 1.5 }, 1.5)
+        .y.toFixed(2),
+    );
+
+    // Open worksheet export and verify it reads the dragged xPoint = 1.5
+    fireEvent.click(screen.getByRole('button', { name: /Esporta Scheda/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('1.5');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Select a different preset and verify isolated xPoint synchronizes to the preset's xPoint
+    const sinePreset = CALCULUS_PRESETS.find((p) => p.id === 'sine-net-area')!;
+    fireEvent.click(screen.getByRole('button', { name: sinePreset.label }));
+    expect(
+      screen.getByRole('slider', { name: 'Punto di tangenza x₀ sul grafico' }),
+    ).toHaveAttribute('aria-valuenow', String(sinePreset.params.xPoint));
   });
 });

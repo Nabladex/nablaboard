@@ -1,4 +1,15 @@
-import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   BarChart3,
   FileText,
@@ -25,16 +36,22 @@ import {
   type CalculusParams,
   type CalculusSimulationResult,
   type FunctionEvaluation,
+  type IntegralResult,
   type RiemannMethod,
+  type TangentLineResult,
 } from '../../engine/calculus';
+import type { ParameterDefinition } from '../../engine/types';
 import { getSimulationById } from '../../simulations/registry';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppStore, type ThemeMode } from '../../store/useAppStore';
 import { CalculusCanvas } from '../../components/canvas/CalculusCanvas';
 import { MathFormula } from '../../components/common/MathFormula';
 import { VisualToggle } from '../../components/common/VisualToggle';
 import { WorksheetExportFallback } from '../../components/common/WorksheetExportFallback';
 import { ParameterSlider } from '../../components/controls/ParameterSlider';
 import type { WorksheetMetadata } from '../../utils/worksheetCore';
+
+const MemoMathFormula = memo(MathFormula);
+const MemoParameterSlider = memo(ParameterSlider);
 
 interface LazyCalculusWorksheetExportProps {
   params: CalculusParams;
@@ -73,17 +90,209 @@ const LazyCalculusWorksheetExport = lazy(async () => {
   return { default: CalculusWorksheetExport };
 });
 
-type NumericCalculusParamKey =
+type SharedCalculusParams = Omit<CalculusParams, 'xPoint'>;
+
+type SharedNumericCalculusParamKey =
   | 'a'
   | 'b'
   | 'c'
-  | 'xPoint'
   | 'intervalStart'
   | 'intervalEnd'
   | 'riemannCount';
 
+interface CurveParams {
+  functionId: CalculusFunctionId;
+  a: number;
+  b: number;
+  c: number;
+}
+
+interface PointSnapshot {
+  xPoint: number;
+  pointEval: FunctionEvaluation;
+  tangent: TangentLineResult;
+}
+
+const DYNAMIC_FORMULA_THROTTLE_MS = 100;
+
+const CURVE_SLIDER_IDS = new Set([
+  'param-slider-a',
+  'param-slider-b',
+  'param-slider-c',
+]);
+
+class CalculusInteractiveStore {
+  private xPoint: number;
+  private isTangentDragging = false;
+  private isCurveDragging = false;
+  private curveParams: CurveParams;
+  private cachedSnapshot: PointSnapshot | null = null;
+  private xPointListeners = new Set<() => void>();
+  private tangentDragListeners = new Set<() => void>();
+  private curveDragListeners = new Set<() => void>();
+
+  constructor(initialParams: CalculusParams) {
+    this.xPoint = initialParams.xPoint;
+    this.curveParams = {
+      functionId: initialParams.functionId,
+      a: initialParams.a,
+      b: initialParams.b,
+      c: initialParams.c,
+    };
+  }
+
+  subscribeXPoint = (listener: () => void) => {
+    this.xPointListeners.add(listener);
+    return () => {
+      this.xPointListeners.delete(listener);
+    };
+  };
+
+  subscribeTangentDrag = (listener: () => void) => {
+    this.tangentDragListeners.add(listener);
+    return () => {
+      this.tangentDragListeners.delete(listener);
+    };
+  };
+
+  subscribeCurveDrag = (listener: () => void) => {
+    this.curveDragListeners.add(listener);
+    return () => {
+      this.curveDragListeners.delete(listener);
+    };
+  };
+
+  getXPoint = (): number => this.xPoint;
+
+  getTangentThrottled = (): boolean => this.isTangentDragging || this.isCurveDragging;
+
+  getCurveThrottled = (): boolean => this.isCurveDragging;
+
+  getPointSnapshot = (): PointSnapshot => {
+    if (this.cachedSnapshot !== null) {
+      return this.cachedSnapshot;
+    }
+    const { functionId, a, b, c } = this.curveParams;
+    const evaluation = evaluateCalculusFunction(
+      {
+        functionId,
+        a,
+        b,
+        c,
+        xPoint: this.xPoint,
+        intervalStart: 0,
+        intervalEnd: 0,
+        riemannCount: 1,
+        riemannMethod: 'midpoint',
+      },
+      this.xPoint,
+    );
+    this.cachedSnapshot = {
+      xPoint: this.xPoint,
+      pointEval: evaluation,
+      tangent: computeTangentLineFromEvaluation(evaluation),
+    };
+    return this.cachedSnapshot;
+  };
+
+  syncCurveParams(next: CurveParams): void {
+    const prev = this.curveParams;
+    if (
+      prev.functionId === next.functionId &&
+      Object.is(prev.a, next.a) &&
+      Object.is(prev.b, next.b) &&
+      Object.is(prev.c, next.c)
+    ) {
+      return;
+    }
+    this.curveParams = next;
+    this.cachedSnapshot = null;
+  }
+
+  setXPoint(nextX: number): boolean {
+    if (Object.is(this.xPoint, nextX)) {
+      return false;
+    }
+    this.xPoint = nextX;
+    this.cachedSnapshot = null;
+    for (const listener of this.xPointListeners) {
+      listener();
+    }
+    return true;
+  }
+
+  syncPreset(nextCurve: CurveParams, nextXPoint: number): void {
+    const curveChanged =
+      this.curveParams.functionId !== nextCurve.functionId ||
+      !Object.is(this.curveParams.a, nextCurve.a) ||
+      !Object.is(this.curveParams.b, nextCurve.b) ||
+      !Object.is(this.curveParams.c, nextCurve.c);
+    const xChanged = !Object.is(this.xPoint, nextXPoint);
+
+    if (curveChanged) {
+      this.curveParams = nextCurve;
+    }
+    if (xChanged) {
+      this.xPoint = nextXPoint;
+    }
+    if (curveChanged || xChanged) {
+      this.cachedSnapshot = null;
+    }
+    if (xChanged) {
+      for (const listener of this.xPointListeners) {
+        listener();
+      }
+    }
+  }
+
+  setTangentDragging(nextDragging: boolean): void {
+    if (this.isTangentDragging === nextDragging) {
+      return;
+    }
+    const prevThrottled = this.getTangentThrottled();
+    this.isTangentDragging = nextDragging;
+    if (this.getTangentThrottled() !== prevThrottled) {
+      for (const listener of this.tangentDragListeners) {
+        listener();
+      }
+    }
+  }
+
+  setCurveDragging(nextDragging: boolean): void {
+    if (this.isCurveDragging === nextDragging) {
+      return;
+    }
+    const prevTangentThrottled = this.getTangentThrottled();
+    this.isCurveDragging = nextDragging;
+    for (const listener of this.curveDragListeners) {
+      listener();
+    }
+    if (this.getTangentThrottled() !== prevTangentThrottled) {
+      for (const listener of this.tangentDragListeners) {
+        listener();
+      }
+    }
+  }
+
+  clearDragging(): void {
+    this.setTangentDragging(false);
+    this.setCurveDragging(false);
+  }
+}
+
 const DEFAULT_PRESET =
   CALCULUS_PRESETS.find((preset) => preset.id === 'parabola-tangent') ?? CALCULUS_PRESETS[0];
+
+const DEFAULT_SHARED_PARAMS: SharedCalculusParams = {
+  functionId: DEFAULT_PRESET.params.functionId,
+  a: DEFAULT_PRESET.params.a,
+  b: DEFAULT_PRESET.params.b,
+  c: DEFAULT_PRESET.params.c,
+  intervalStart: DEFAULT_PRESET.params.intervalStart,
+  intervalEnd: DEFAULT_PRESET.params.intervalEnd,
+  riemannCount: DEFAULT_PRESET.params.riemannCount,
+  riemannMethod: DEFAULT_PRESET.params.riemannMethod,
+};
 
 const FUNCTION_ORDER: readonly CalculusFunctionId[] = [
   'polynomial',
@@ -122,7 +331,13 @@ interface MetricCardProps {
   testId?: string;
 }
 
-function MetricCard({ label, symbolLatex, value, subvalue, testId }: MetricCardProps) {
+const MetricCard = memo(function MetricCard({
+  label,
+  symbolLatex,
+  value,
+  subvalue,
+  testId,
+}: MetricCardProps) {
   return (
     <div
       className="nb-theme-transition rounded-lg border px-3 py-2.5"
@@ -134,7 +349,7 @@ function MetricCard({ label, symbolLatex, value, subvalue, testId }: MetricCardP
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span style={{ color: 'var(--nb-text-muted)' }}>{label}</span>
         <span style={{ color: 'var(--nb-text)' }}>
-          <MathFormula formula={symbolLatex} />
+          <MemoMathFormula formula={symbolLatex} />
         </span>
       </div>
       <div
@@ -154,6 +369,315 @@ function MetricCard({ label, symbolLatex, value, subvalue, testId }: MetricCardP
       ) : null}
     </div>
   );
+});
+
+interface CalculusCanvasSectionProps {
+  store: CalculusInteractiveStore;
+  sharedParams: SharedCalculusParams;
+  curveParams: CurveParams;
+  integral: IntegralResult;
+  functionLatex: string;
+  derivativeLatex: string;
+  theme: ThemeMode;
+  showTangent: boolean;
+  showRiemann: boolean;
+  showDerivative: boolean;
+  onChangeXPoint: (nextX: number) => void;
+}
+
+const CalculusCanvasSection = memo(function CalculusCanvasSection({
+  store,
+  sharedParams,
+  curveParams,
+  integral,
+  functionLatex,
+  derivativeLatex,
+  theme,
+  showTangent,
+  showRiemann,
+  showDerivative,
+  onChangeXPoint,
+}: CalculusCanvasSectionProps) {
+  const { xPoint, tangent } = useSyncExternalStore(
+    store.subscribeXPoint,
+    store.getPointSnapshot,
+  );
+
+  const [domainMin, domainMax] = resolveCalculusDomain({
+    intervalStart: sharedParams.intervalStart,
+    intervalEnd: sharedParams.intervalEnd,
+    xPoint,
+  });
+
+  const domain = useMemo<[number, number]>(
+    () => [domainMin, domainMax],
+    [domainMin, domainMax],
+  );
+
+  const samples = useMemo(
+    () => sampleCalculusCurve(curveParams, [domainMin, domainMax]),
+    [curveParams, domainMin, domainMax],
+  );
+
+  const simulation = useMemo<CalculusSimulationResult>(
+    () => ({
+      params: sanitizeCalculusParams({ ...sharedParams, xPoint }),
+      domain,
+      samples,
+      tangent,
+      integral,
+      functionLatex,
+      derivativeLatex,
+    }),
+    [sharedParams, xPoint, domain, samples, tangent, integral, functionLatex, derivativeLatex],
+  );
+
+  const handlePointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.target instanceof HTMLCanvasElement) {
+        store.setTangentDragging(true);
+      }
+    },
+    [store],
+  );
+
+  const handlePointerEndCapture = useCallback(() => {
+    store.setTangentDragging(false);
+  }, [store]);
+
+  return (
+    <div
+      className="flex flex-col gap-1.5"
+      onPointerDownCapture={handlePointerDownCapture}
+      onPointerUpCapture={handlePointerEndCapture}
+      onPointerCancelCapture={handlePointerEndCapture}
+    >
+      <CalculusCanvas
+        simulation={simulation}
+        theme={theme}
+        showTangent={showTangent}
+        showRiemann={showRiemann}
+        showDerivative={showDerivative}
+        minXPoint={X_POINT_DEF?.min ?? -5}
+        maxXPoint={X_POINT_DEF?.max ?? 5}
+        xPointStep={X_POINT_DEF?.step ?? 0.1}
+        onChangeXPoint={onChangeXPoint}
+      />
+      <p
+        className="inline-flex items-center gap-1.5 px-1 text-[11px]"
+        style={{ color: 'var(--nb-text-muted)' }}
+      >
+        <Hand className="h-3 w-3" aria-hidden="true" />
+        <span>
+          Trascina il punto sulla curva per muovere la tangente (o usa le frecce da tastiera)
+        </span>
+      </p>
+    </div>
+  );
+});
+
+interface PointSubscriberProps {
+  store: CalculusInteractiveStore;
+  curveParams: CurveParams;
+}
+
+const ConcavityBadge = memo(function ConcavityBadge({
+  store,
+  curveParams: _curveParams,
+}: PointSubscriberProps) {
+  const { pointEval } = useSyncExternalStore(
+    store.subscribeXPoint,
+    store.getPointSnapshot,
+  );
+  const concavityLabel = getConcavityLabel(pointEval.secondDerivative);
+
+  return (
+    <span
+      data-testid="calculus-concavity-badge"
+      className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+      style={
+        concavityLabel === 'Convessa'
+          ? {
+              backgroundColor: 'var(--nb-accent-soft)',
+              color: 'var(--nb-accent)',
+            }
+          : concavityLabel === 'Concava'
+            ? {
+                backgroundColor: 'var(--nb-accent-secondary-soft)',
+                color: 'var(--nb-accent-secondary)',
+              }
+            : {
+                backgroundColor: 'var(--nb-badge-bg)',
+                color: 'var(--nb-badge-text)',
+              }
+      }
+    >
+      {concavityLabel}
+    </span>
+  );
+});
+
+const PointMetricCards = memo(function PointMetricCards({
+  store,
+  curveParams: _curveParams,
+}: PointSubscriberProps) {
+  const { pointEval } = useSyncExternalStore(
+    store.subscribeXPoint,
+    store.getPointSnapshot,
+  );
+  const concavityLabel = getConcavityLabel(pointEval.secondDerivative);
+
+  return (
+    <>
+      <MetricCard
+        label="Valore"
+        symbolLatex="f(x_0)"
+        value={pointEval.y.toFixed(2)}
+        testId="metric-fx0"
+      />
+      <MetricCard
+        label="Pendenza"
+        symbolLatex="f'(x_0)"
+        value={pointEval.derivative.toFixed(2)}
+        testId="metric-dfx0"
+      />
+      <MetricCard
+        label="Concavità"
+        symbolLatex="f''(x_0)"
+        value={concavityLabel}
+        subvalue={pointEval.secondDerivative.toFixed(2)}
+        testId="metric-concavity"
+      />
+    </>
+  );
+});
+
+interface CurveFormulaValueProps {
+  store: CalculusInteractiveStore;
+  formula: string;
+}
+
+const CurveFormulaValue = memo(function CurveFormulaValue({
+  store,
+  formula,
+}: CurveFormulaValueProps) {
+  const isThrottled = useSyncExternalStore(
+    store.subscribeCurveDrag,
+    store.getCurveThrottled,
+  );
+
+  return (
+    <MemoMathFormula
+      formula={formula}
+      className="text-xs sm:text-sm"
+      throttleMs={DYNAMIC_FORMULA_THROTTLE_MS}
+      isThrottled={isThrottled}
+    />
+  );
+});
+
+const TangentFormulaValue = memo(function TangentFormulaValue({
+  store,
+  curveParams: _curveParams,
+}: PointSubscriberProps) {
+  const { tangent } = useSyncExternalStore(
+    store.subscribeXPoint,
+    store.getPointSnapshot,
+  );
+  const isThrottled = useSyncExternalStore(
+    store.subscribeTangentDrag,
+    store.getTangentThrottled,
+  );
+
+  return (
+    <MemoMathFormula
+      formula={tangent.equationLatex}
+      className="text-xs sm:text-sm"
+      throttleMs={DYNAMIC_FORMULA_THROTTLE_MS}
+      isThrottled={isThrottled}
+    />
+  );
+});
+
+interface XPointParameterSliderProps {
+  store: CalculusInteractiveStore;
+  definition: ParameterDefinition;
+  onChange: (value: number) => void;
+}
+
+const XPointParameterSlider = memo(function XPointParameterSlider({
+  store,
+  definition,
+  onChange,
+}: XPointParameterSliderProps) {
+  const xPoint = useSyncExternalStore(store.subscribeXPoint, store.getXPoint);
+
+  return (
+    <MemoParameterSlider
+      definition={definition}
+      value={xPoint}
+      onChange={onChange}
+    />
+  );
+});
+
+interface CalculusWorksheetExportBridgeProps {
+  store: CalculusInteractiveStore;
+  sharedParams: SharedCalculusParams;
+  curveParams: CurveParams;
+  integral: IntegralResult;
+  functionLatex: string;
+  derivativeLatex: string;
+  onClose: () => void;
+}
+
+function CalculusWorksheetExportBridge({
+  store,
+  sharedParams,
+  curveParams,
+  integral,
+  functionLatex,
+  derivativeLatex,
+  onClose,
+}: CalculusWorksheetExportBridgeProps) {
+  const { xPoint, pointEval, tangent } = useSyncExternalStore(
+    store.subscribeXPoint,
+    store.getPointSnapshot,
+  );
+
+  const exportPayload = useMemo(() => {
+    const fullParams: CalculusParams = {
+      ...sharedParams,
+      xPoint,
+    };
+    const domain = resolveCalculusDomain({
+      intervalStart: sharedParams.intervalStart,
+      intervalEnd: sharedParams.intervalEnd,
+      xPoint,
+    });
+    const samples = sampleCalculusCurve(curveParams, domain);
+    const simulation: CalculusSimulationResult = {
+      params: sanitizeCalculusParams(fullParams),
+      domain,
+      samples,
+      tangent,
+      integral,
+      functionLatex,
+      derivativeLatex,
+    };
+    return { fullParams, simulation };
+  }, [sharedParams, curveParams, xPoint, tangent, integral, functionLatex, derivativeLatex]);
+
+  return (
+    <Suspense fallback={<WorksheetExportFallback onClose={onClose} />}>
+      <LazyCalculusWorksheetExport
+        params={exportPayload.fullParams}
+        simulation={exportPayload.simulation}
+        pointEval={pointEval}
+        onClose={onClose}
+      />
+    </Suspense>
+  );
 }
 
 export function CalculusSimulation() {
@@ -161,10 +685,18 @@ export function CalculusSimulation() {
   const isFullscreen = useAppStore((state) => state.isFullscreen);
   const meta = getSimulationById('calculus');
 
-  const [params, setParams] = useState<CalculusParams>({ ...DEFAULT_PRESET.params });
+  const [sharedParams, setSharedParams] = useState<SharedCalculusParams>(() => ({
+    ...DEFAULT_SHARED_PARAMS,
+  }));
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET.id);
-  const xPointRef = useRef(params.xPoint);
-  xPointRef.current = params.xPoint;
+  const activePresetIdRef = useRef<string | null>(DEFAULT_PRESET.id);
+  activePresetIdRef.current = activePresetId;
+
+  const interactiveStoreRef = useRef<CalculusInteractiveStore | null>(null);
+  if (interactiveStoreRef.current === null) {
+    interactiveStoreRef.current = new CalculusInteractiveStore(DEFAULT_PRESET.params);
+  }
+  const interactiveStore = interactiveStoreRef.current;
 
   const [showTangent, setShowTangent] = useState(true);
   const [showRiemann, setShowRiemann] = useState(true);
@@ -176,28 +708,33 @@ export function CalculusSimulation() {
     a,
     b,
     c,
-    xPoint,
     intervalStart,
     intervalEnd,
     riemannCount,
     riemannMethod,
-  } = params;
+  } = sharedParams;
 
-  const [domainMin, domainMax] = resolveCalculusDomain({
-    intervalStart,
-    intervalEnd,
-    xPoint,
-  });
-
-  const domain = useMemo<[number, number]>(
-    () => [domainMin, domainMax],
-    [domainMin, domainMax],
+  const curveParams = useMemo<CurveParams>(
+    () => ({ functionId, a, b, c }),
+    [functionId, a, b, c],
   );
 
-  const samples = useMemo(
-    () => sampleCalculusCurve({ functionId, a, b, c }, [domainMin, domainMax]),
-    [functionId, a, b, c, domainMin, domainMax],
-  );
+  interactiveStore.syncCurveParams(curveParams);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleGlobalPointerEnd = () => {
+      interactiveStore.clearDragging();
+    };
+    window.addEventListener('pointerup', handleGlobalPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', handleGlobalPointerEnd, { passive: true });
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerEnd);
+      window.removeEventListener('pointercancel', handleGlobalPointerEnd);
+    };
+  }, [interactiveStore]);
 
   const integral = useMemo(
     () =>
@@ -231,97 +768,117 @@ export function CalculusSimulation() {
     [functionId, a, b, c],
   );
 
-  const { pointEval, tangent } = useMemo(() => {
-    const evaluation = evaluateCalculusFunction(
-      {
-        functionId,
-        a,
-        b,
-        c,
-        xPoint,
-        intervalStart: 0,
-        intervalEnd: 0,
-        riemannCount: 1,
-        riemannMethod: 'midpoint',
-      },
-      xPoint,
-    );
-    return {
-      pointEval: evaluation,
-      tangent: computeTangentLineFromEvaluation(evaluation),
-    };
-  }, [functionId, a, b, c, xPoint]);
-
-  const simulation = useMemo<CalculusSimulationResult>(
-    () => ({
-      params: sanitizeCalculusParams(params),
-      domain,
-      samples,
-      tangent,
-      integral,
-      functionLatex,
-      derivativeLatex,
-    }),
-    [params, domain, samples, tangent, integral, functionLatex, derivativeLatex],
-  );
-
   const handleCloseExport = useCallback(() => setIsExportOpen(false), []);
 
-  const concavityLabel = getConcavityLabel(pointEval.secondDerivative);
-  const relativeErrorPercent = (simulation.integral.relativeError * 100).toFixed(2);
-  const activeFunctionMeta = CALCULUS_FUNCTION_LABELS[params.functionId];
+  const relativeErrorPercent = (integral.relativeError * 100).toFixed(2);
+  const activeFunctionMeta = CALCULUS_FUNCTION_LABELS[functionId];
+
+  const clearActivePresetIfNeeded = useCallback(() => {
+    if (activePresetIdRef.current !== null) {
+      activePresetIdRef.current = null;
+      setActivePresetId(null);
+    }
+  }, []);
 
   const handleParamChange = useCallback(
-    (key: NumericCalculusParamKey, nextValue: number) => {
-      setActivePresetId(null);
-      setParams((prev) => ({
-        ...prev,
-        [key]: nextValue,
-      }));
+    (key: SharedNumericCalculusParamKey, nextValue: number) => {
+      clearActivePresetIfNeeded();
+      setSharedParams((prev) =>
+        Object.is(prev[key], nextValue)
+          ? prev
+          : {
+              ...prev,
+              [key]: nextValue,
+            },
+      );
     },
-    [],
+    [clearActivePresetIfNeeded],
   );
 
-  const handleChangeXPoint = useCallback((nextX: number) => {
-    if (Object.is(xPointRef.current, nextX)) {
-      return;
-    }
-    xPointRef.current = nextX;
-    setActivePresetId(null);
-    setParams((prev) =>
-      Object.is(prev.xPoint, nextX)
-        ? prev
-        : {
-            ...prev,
-            xPoint: nextX,
-          },
-    );
-  }, []);
+  const paramChangeHandlers = useMemo<Record<SharedNumericCalculusParamKey, (value: number) => void>>(
+    () => ({
+      a: (next) => handleParamChange('a', next),
+      b: (next) => handleParamChange('b', next),
+      c: (next) => handleParamChange('c', next),
+      intervalStart: (next) => handleParamChange('intervalStart', next),
+      intervalEnd: (next) => handleParamChange('intervalEnd', next),
+      riemannCount: (next) => handleParamChange('riemannCount', next),
+    }),
+    [handleParamChange],
+  );
 
-  const handleSelectFunction = useCallback((functionId: CalculusFunctionId) => {
-    setActivePresetId(null);
-    setParams((prev) => ({
-      ...prev,
-      functionId,
-    }));
-  }, []);
+  const handleChangeXPoint = useCallback(
+    (nextX: number) => {
+      if (Object.is(interactiveStore.getXPoint(), nextX)) {
+        return;
+      }
+      clearActivePresetIfNeeded();
+      interactiveStore.setXPoint(nextX);
+    },
+    [interactiveStore, clearActivePresetIfNeeded],
+  );
 
-  const handleSelectRiemannMethod = useCallback((riemannMethod: RiemannMethod) => {
-    setActivePresetId(null);
-    setParams((prev) => ({
-      ...prev,
-      riemannMethod,
-    }));
-  }, []);
+  const handleSelectFunction = useCallback(
+    (nextFunctionId: CalculusFunctionId) => {
+      clearActivePresetIfNeeded();
+      setSharedParams((prev) => ({
+        ...prev,
+        functionId: nextFunctionId,
+      }));
+    },
+    [clearActivePresetIfNeeded],
+  );
 
-  const handleSelectPreset = useCallback((presetId: string) => {
-    const preset = CALCULUS_PRESETS.find((p) => p.id === presetId);
-    if (!preset) {
-      return;
-    }
-    setActivePresetId(preset.id);
-    setParams({ ...preset.params });
-  }, []);
+  const handleSelectRiemannMethod = useCallback(
+    (nextRiemannMethod: RiemannMethod) => {
+      clearActivePresetIfNeeded();
+      setSharedParams((prev) => ({
+        ...prev,
+        riemannMethod: nextRiemannMethod,
+      }));
+    },
+    [clearActivePresetIfNeeded],
+  );
+
+  const handleSelectPreset = useCallback(
+    (presetId: string) => {
+      const preset = CALCULUS_PRESETS.find((p) => p.id === presetId);
+      if (!preset) {
+        return;
+      }
+      const { xPoint: presetXPoint, ...sharedPresetParams } = preset.params;
+      activePresetIdRef.current = preset.id;
+      setActivePresetId(preset.id);
+      setSharedParams(sharedPresetParams);
+      interactiveStore.syncPreset(
+        {
+          functionId: sharedPresetParams.functionId,
+          a: sharedPresetParams.a,
+          b: sharedPresetParams.b,
+          c: sharedPresetParams.c,
+        },
+        presetXPoint,
+      );
+    },
+    [interactiveStore],
+  );
+
+  const handleSliderListPointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.target instanceof HTMLInputElement && event.target.type === 'range') {
+        if (event.target.id === 'param-slider-xPoint') {
+          interactiveStore.setTangentDragging(true);
+        } else if (CURVE_SLIDER_IDS.has(event.target.id)) {
+          interactiveStore.setCurveDragging(true);
+        }
+      }
+    },
+    [interactiveStore],
+  );
+
+  const handleSliderListPointerEndCapture = useCallback(() => {
+    interactiveStore.clearDragging();
+  }, [interactiveStore]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
@@ -363,7 +920,7 @@ export function CalculusSimulation() {
                 aria-label="Famiglia di funzioni"
               >
                 {FUNCTION_ORDER.map((id) => {
-                  const isActive = params.functionId === id;
+                  const isActive = functionId === id;
                   return (
                     <button
                       key={id}
@@ -443,28 +1000,19 @@ export function CalculusSimulation() {
         </div>
 
         {/* Interactive Canvas */}
-        <div className="flex flex-col gap-1.5">
-          <CalculusCanvas
-            simulation={simulation}
-            theme={theme}
-            showTangent={showTangent}
-            showRiemann={showRiemann}
-            showDerivative={showDerivative}
-            minXPoint={X_POINT_DEF?.min ?? -5}
-            maxXPoint={X_POINT_DEF?.max ?? 5}
-            xPointStep={X_POINT_DEF?.step ?? 0.1}
-            onChangeXPoint={handleChangeXPoint}
-          />
-          <p
-            className="inline-flex items-center gap-1.5 px-1 text-[11px]"
-            style={{ color: 'var(--nb-text-muted)' }}
-          >
-            <Hand className="h-3 w-3" aria-hidden="true" />
-            <span>
-              Trascina il punto sulla curva per muovere la tangente (o usa le frecce da tastiera)
-            </span>
-          </p>
-        </div>
+        <CalculusCanvasSection
+          store={interactiveStore}
+          sharedParams={sharedParams}
+          curveParams={curveParams}
+          integral={integral}
+          functionLatex={functionLatex}
+          derivativeLatex={derivativeLatex}
+          theme={theme}
+          showTangent={showTangent}
+          showRiemann={showRiemann}
+          showDerivative={showDerivative}
+          onChangeXPoint={handleChangeXPoint}
+        />
 
         {/* Quick Riemann & Layer Controls Bar */}
         <div
@@ -492,7 +1040,7 @@ export function CalculusSimulation() {
               aria-label="Metodo di approssimazione di Riemann"
             >
               {RIEMANN_METHODS.map((method) => {
-                const isActive = params.riemannMethod === method.id;
+                const isActive = riemannMethod === method.id;
                 return (
                   <button
                     key={method.id}
@@ -569,66 +1117,27 @@ export function CalculusSimulation() {
                 </h2>
               </div>
 
-              <span
-                data-testid="calculus-concavity-badge"
-                className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
-                style={
-                  concavityLabel === 'Convessa'
-                    ? {
-                        backgroundColor: 'var(--nb-accent-soft)',
-                        color: 'var(--nb-accent)',
-                      }
-                    : concavityLabel === 'Concava'
-                      ? {
-                          backgroundColor: 'var(--nb-accent-secondary-soft)',
-                          color: 'var(--nb-accent-secondary)',
-                        }
-                      : {
-                          backgroundColor: 'var(--nb-badge-bg)',
-                          color: 'var(--nb-badge-text)',
-                        }
-                }
-              >
-                {concavityLabel}
-              </span>
+              <ConcavityBadge store={interactiveStore} curveParams={curveParams} />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              <MetricCard
-                label="Valore"
-                symbolLatex="f(x_0)"
-                value={pointEval.y.toFixed(2)}
-                testId="metric-fx0"
-              />
-              <MetricCard
-                label="Pendenza"
-                symbolLatex="f'(x_0)"
-                value={pointEval.derivative.toFixed(2)}
-                testId="metric-dfx0"
-              />
-              <MetricCard
-                label="Concavità"
-                symbolLatex="f''(x_0)"
-                value={concavityLabel}
-                subvalue={pointEval.secondDerivative.toFixed(2)}
-                testId="metric-concavity"
-              />
+              <PointMetricCards store={interactiveStore} curveParams={curveParams} />
               <MetricCard
                 label="Area Riemann"
                 symbolLatex="S_n"
-                value={simulation.integral.approximateArea.toFixed(2)}
+                value={integral.approximateArea.toFixed(2)}
                 testId="metric-riemann-area"
               />
               <MetricCard
                 label="Integrale esatto"
                 symbolLatex="\int f"
-                value={simulation.integral.exactArea.toFixed(2)}
+                value={integral.exactArea.toFixed(2)}
                 testId="metric-exact-integral"
               />
               <MetricCard
                 label="Errore"
                 symbolLatex="|E|"
-                value={simulation.integral.absoluteError.toFixed(3)}
+                value={integral.absoluteError.toFixed(3)}
                 subvalue={`${relativeErrorPercent}% rel.`}
                 testId="metric-integral-error"
               />
@@ -648,10 +1157,7 @@ export function CalculusSimulation() {
                 >
                   Funzione f(x)
                 </p>
-                <MathFormula
-                  formula={simulation.functionLatex}
-                  className="text-xs sm:text-sm"
-                />
+                <CurveFormulaValue store={interactiveStore} formula={functionLatex} />
               </div>
 
               <div
@@ -664,10 +1170,7 @@ export function CalculusSimulation() {
                 >
                   Derivata prima f&apos;(x)
                 </p>
-                <MathFormula
-                  formula={simulation.derivativeLatex}
-                  className="text-xs sm:text-sm"
-                />
+                <CurveFormulaValue store={interactiveStore} formula={derivativeLatex} />
               </div>
 
               <div
@@ -680,10 +1183,7 @@ export function CalculusSimulation() {
                 >
                   Retta tangente in x₀
                 </p>
-                <MathFormula
-                  formula={simulation.tangent.equationLatex}
-                  className="text-xs sm:text-sm"
-                />
+                <TangentFormulaValue store={interactiveStore} curveParams={curveParams} />
               </div>
             </div>
           </article>
@@ -723,7 +1223,12 @@ export function CalculusSimulation() {
             </span>
           </div>
 
-          <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+          <div
+            className="flex flex-1 flex-col gap-3 overflow-y-auto p-4"
+            onPointerDownCapture={handleSliderListPointerDownCapture}
+            onPointerUpCapture={handleSliderListPointerEndCapture}
+            onPointerCancelCapture={handleSliderListPointerEndCapture}
+          >
             {/* Active function family reference card */}
             <div
               className="rounded-xl border px-3 py-2.5"
@@ -741,7 +1246,7 @@ export function CalculusSimulation() {
                 <span>{activeFunctionMeta.label}</span>
               </div>
               <div className="py-0.5 text-center">
-                <MathFormula formula={activeFunctionMeta.formulaLatex} className="text-xs" />
+                <MemoMathFormula formula={activeFunctionMeta.formulaLatex} className="text-xs" />
               </div>
               <p
                 className="mt-1 text-[10px] leading-snug"
@@ -752,13 +1257,23 @@ export function CalculusSimulation() {
             </div>
 
             {CALCULUS_PARAMETER_DEFS.map((def) => {
-              const key = def.id as NumericCalculusParamKey;
+              if (def.id === 'xPoint') {
+                return (
+                  <XPointParameterSlider
+                    key={def.id}
+                    store={interactiveStore}
+                    definition={def}
+                    onChange={handleChangeXPoint}
+                  />
+                );
+              }
+              const key = def.id as SharedNumericCalculusParamKey;
               return (
-                <ParameterSlider
+                <MemoParameterSlider
                   key={def.id}
                   definition={def}
-                  value={params[key]}
-                  onChange={(next) => handleParamChange(key, next)}
+                  value={sharedParams[key]}
+                  onChange={paramChangeHandlers[key]}
                 />
               );
             })}
@@ -767,14 +1282,15 @@ export function CalculusSimulation() {
       ) : null}
 
       {isExportOpen ? (
-        <Suspense fallback={<WorksheetExportFallback onClose={handleCloseExport} />}>
-          <LazyCalculusWorksheetExport
-            params={params}
-            simulation={simulation}
-            pointEval={pointEval}
-            onClose={handleCloseExport}
-          />
-        </Suspense>
+        <CalculusWorksheetExportBridge
+          store={interactiveStore}
+          sharedParams={sharedParams}
+          curveParams={curveParams}
+          integral={integral}
+          functionLatex={functionLatex}
+          derivativeLatex={derivativeLatex}
+          onClose={handleCloseExport}
+        />
       ) : null}
     </div>
   );
