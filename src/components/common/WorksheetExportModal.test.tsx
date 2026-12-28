@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PROJECTILE_PRESETS } from '../../engine';
+import * as katexLoader from '../../utils/katexLoader';
 import { buildProjectileWorksheet } from '../../utils/worksheetExport';
 import { WorksheetExportModal } from './WorksheetExportModal';
 
@@ -11,7 +12,7 @@ afterEach(() => {
 });
 
 describe('WorksheetExportModal', () => {
-  it('renders the printable worksheet preview with KaTeX formulas and toggles solutions', () => {
+  it('renders the printable worksheet preview with KaTeX formulas and toggles solutions', async () => {
     const buildDoc = (overrides: { title?: string; className?: string; includeSolutions?: boolean }) =>
       buildProjectileWorksheet(PROJECTILE_PRESETS[0].params, overrides);
 
@@ -25,7 +26,9 @@ describe('WorksheetExportModal', () => {
 
     const sheet = document.getElementById('nablaboard-print-sheet');
     expect(sheet).not.toBeNull();
-    expect(sheet?.querySelector('.katex')).not.toBeNull();
+    await waitFor(() => {
+      expect(sheet?.querySelector('.katex')).not.toBeNull();
+    });
     expect(screen.getByTestId('worksheet-solutions-section')).toBeInTheDocument();
 
     const toggle = screen.getByRole('switch', { name: /includi soluzioni/i });
@@ -385,5 +388,39 @@ describe('WorksheetExportModal', () => {
     expect(
       screen.getByText(/resistenza aerodinamica quadratica/i),
     ).toBeInTheDocument();
+  });
+
+  it('awaits KaTeX loading before calling window.print() if KaTeX is not loaded yet', async () => {
+    const loadedKatex = await katexLoader.loadKatex();
+    let resolveDeferred!: (mod: katexLoader.KatexModule) => void;
+    const deferred = new Promise<katexLoader.KatexModule>((resolve) => {
+      resolveDeferred = resolve;
+    });
+
+    vi.spyOn(katexLoader, 'getLoadedKatex').mockReturnValue(null);
+    const loadSpy = vi.spyOn(katexLoader, 'loadKatex').mockReturnValue(deferred);
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+    render(
+      <WorksheetExportModal
+        isOpen
+        onClose={() => {}}
+        document={doc}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /stampa \/ salva pdf/i }));
+    expect(loadSpy).toHaveBeenCalled();
+    expect(printSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveDeferred(loadedKatex);
+      await deferred;
+    });
+
+    await waitFor(() => {
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
