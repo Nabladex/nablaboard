@@ -51,6 +51,7 @@ export function ProjectilePlaybackStage({
         showVelocityVectors={showVelocityVectors}
         showPeakMarker={showPeakMarker}
         showIdealTrajectory={showIdealTrajectory}
+        isPlaying={isPlaying}
       />
 
       {/* Playback Controls */}

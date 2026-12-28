@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,6 +11,11 @@ import {
 } from 'react';
 import type { CalculusSimulationResult } from '../../engine/calculus';
 import type { ThemeMode } from '../../store/useAppStore';
+import {
+  AccessibleCanvasSummary,
+  buildCalculusCanvasSummary,
+  computeCalculusSecondDerivative,
+} from './AccessibleCanvasSummary';
 import { computeBaseYExtrema, finalizeYBounds } from './calculusBounds';
 import {
   canvasToWorld,
@@ -859,6 +865,7 @@ export function CalculusCanvas({
     isDragging,
   ]);
 
+  const summaryId = useId();
   const methodLabel = RIEMANN_METHOD_LABELS[simulation.params.riemannMethod];
   const isInteractive = Boolean(onChangeXPoint);
   const currentX = simulation.tangent.x0;
@@ -870,6 +877,32 @@ export function CalculusCanvas({
     : '';
   const ariaValueText = `x₀ = ${x0Text}${slopeText}`;
   const chartSummary = `Grafico interattivo di f(x), retta tangente in x₀ = ${currentX.toFixed(1)} e partizioni di Riemann (${methodLabel})`;
+
+  const secondDerivative = useMemo(
+    () => computeCalculusSecondDerivative(simulation.params, simulation.tangent.x0),
+    [simulation.params, simulation.tangent.x0],
+  );
+  const summaryText = useMemo(
+    () =>
+      buildCalculusCanvasSummary({
+        params: simulation.params,
+        tangent: simulation.tangent,
+        integral: simulation.integral,
+        secondDerivative,
+        showTangent,
+        showRiemann,
+        showDerivative,
+      }),
+    [
+      simulation.params,
+      simulation.tangent,
+      simulation.integral,
+      secondDerivative,
+      showTangent,
+      showRiemann,
+      showDerivative,
+    ],
+  );
 
   return (
     <div
@@ -892,6 +925,7 @@ export function CalculusCanvas({
         role={isInteractive ? 'slider' : 'img'}
         aria-label={isInteractive ? 'Punto di tangenza x₀ sul grafico' : chartSummary}
         aria-description={isInteractive ? chartSummary : undefined}
+        aria-describedby={summaryId}
         aria-valuemin={isInteractive ? minBound : undefined}
         aria-valuemax={isInteractive ? maxBound : undefined}
         aria-valuenow={isInteractive ? ariaValueNow : undefined}
@@ -905,6 +939,7 @@ export function CalculusCanvas({
           isInteractive ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
         }`}
       />
+      <AccessibleCanvasSummary id={summaryId} summary={summaryText} />
     </div>
   );
 }
