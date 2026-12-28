@@ -76,7 +76,7 @@ I componenti React in `src/components/` e lo store in `src/store/` consumano i c
 ## Code-splitting e build
 
 - In `src/components/layout/AppShell.tsx`, i moduli `ProjectileSimulation`, `OscillatorSimulation` e `CalculusSimulation` sono caricati tramite `React.lazy` all'interno di un `<Suspense>` con fallback minimale coerente con entrambi i temi.
-- In `vite.config.ts`, `base` legge `process.env.VITE_BASE_PATH ?? '/'` (supportando sia `/` su Vercel/Cloudflare Pages sia `/nablaboard/` su GitHub Pages) e `build.rollupOptions.output.manualChunks` separa i chunk vendor `react`, `katex` e `lucide` dal codice applicativo.
+- In `vite.config.ts`, `base` legge `process.env.VITE_BASE_PATH ?? '/'` (supportando sia `/` su Vercel/Cloudflare Pages sia `/nablaboard/` su GitHub Pages) e `build.rollupOptions.output.manualChunks` separa i chunk vendor `react` e `katex` dal codice applicativo.
 
 ## Esportazione verifiche (`src/utils/worksheetExport.ts`)
 

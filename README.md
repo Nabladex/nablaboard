@@ -28,7 +28,7 @@ Dalle simulazioni è possibile esportare una scheda/verifica pronta per la stamp
 
 - **Doppio tema sincronizzato** (`paper` / `chalkboard`) con persistenza in `localStorage` e prevenzione del flash iniziale (FOUC).
 - **Modalità Lavagna** fullscreen per proiezione in aula o condivisione schermo (uscita con `Esc`).
-- **Code-splitting** dei moduli di simulazione tramite `React.lazy` + `Suspense` e separazione dei vendor (`react`, `katex`, `lucide`).
+- **Code-splitting** dei moduli di simulazione tramite `React.lazy` + `Suspense` e separazione dei vendor (`react`, `katex`).
 
 ## Architettura
 

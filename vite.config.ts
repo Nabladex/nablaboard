@@ -15,9 +15,6 @@ export default defineConfig({
           if (id.includes('/katex/')) {
             return 'katex';
           }
-          if (id.includes('/lucide-react/')) {
-            return 'lucide';
-          }
           if (
             id.includes('/react/') ||
             id.includes('/react-dom/') ||
