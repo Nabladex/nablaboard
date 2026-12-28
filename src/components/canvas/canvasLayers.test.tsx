@@ -37,10 +37,14 @@ interface SpyContext {
   clearRect: ReturnType<typeof vi.fn>;
   stroke: ReturnType<typeof vi.fn>;
   setTransform: ReturnType<typeof vi.fn>;
+  lineTo: ReturnType<typeof vi.fn>;
+  moveTo: ReturnType<typeof vi.fn>;
+  drawImage: ReturnType<typeof vi.fn>;
 }
 
 function createPerCanvasContextMock() {
   const contexts = new WeakMap<HTMLCanvasElement, SpyContext>();
+  const allCanvases = new Set<HTMLCanvasElement>();
 
   const getSpyFor = (canvas: HTMLCanvasElement): SpyContext => {
     const existing = contexts.get(canvas);
@@ -51,6 +55,9 @@ function createPerCanvasContextMock() {
       clearRect: vi.fn(),
       stroke: vi.fn(),
       setTransform: vi.fn(),
+      lineTo: vi.fn(),
+      moveTo: vi.fn(),
+      drawImage: vi.fn(),
     };
     contexts.set(canvas, spyCtx);
     return spyCtx;
@@ -59,11 +66,15 @@ function createPerCanvasContextMock() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
     this: HTMLCanvasElement,
   ) {
+    allCanvases.add(this);
     const spyCtx = getSpyFor(this);
     const base: Record<string, unknown> = {
       clearRect: spyCtx.clearRect,
       stroke: spyCtx.stroke,
       setTransform: spyCtx.setTransform,
+      lineTo: spyCtx.lineTo,
+      moveTo: spyCtx.moveTo,
+      drawImage: spyCtx.drawImage,
       measureText: vi.fn(() => ({ width: 24 })),
       createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     };
@@ -77,7 +88,12 @@ function createPerCanvasContextMock() {
     }) as unknown as CanvasRenderingContext2D;
   });
 
-  return { getSpyFor };
+  const getOffscreenCanvases = (container: HTMLElement): HTMLCanvasElement[] => {
+    const domCanvases = new Set(Array.from(container.querySelectorAll('canvas')));
+    return Array.from(allCanvases).filter((c) => !domCanvases.has(c));
+  };
+
+  return { getSpyFor, getOffscreenCanvases };
 }
 
 function installResizeObserverMock() {
@@ -550,5 +566,461 @@ describe('OscillatorCanvas layered rendering', () => {
       resizeMock.restore();
       Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
     }
+  });
+});
+
+describe('Progressive offscreen trail buffer regression tests', () => {
+  it('bounds cumulative ProjectileCanvas trail lineTo calls to O(N) over 20 forward frames on 20,000 samples and skips stroking when lastIdx is unchanged', () => {
+    const { getSpyFor, getOffscreenCanvases } = createPerCanvasContextMock();
+
+    const params = { v0: 45, angleDeg: 45, y0: 5, gravity: 9.81, dragCoeff: 0.02 };
+    const initial = simulateProjectile(params);
+    const sim = simulateProjectile(params, {
+      dt: initial.metrics.flightTime / 19_999,
+      maxSteps: 20_000,
+    });
+    expect(sim.samples.length).toBeGreaterThanOrEqual(20_000);
+
+    const { container, rerender, unmount } = render(
+      <ProjectileCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={0}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        showVelocityVectors={false}
+        showPeakMarker={false}
+        showIdealTrajectory={false}
+      />,
+    );
+
+    // Two-DOM-canvas invariant preserved
+    const domCanvases = container.querySelectorAll('canvas');
+    expect(domCanvases.length).toBe(2);
+    const dynamicCanvas = domCanvases[1];
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    const offscreenCanvases = getOffscreenCanvases(container);
+    expect(offscreenCanvases.length).toBe(1);
+    const offscreenCanvas = offscreenCanvases[0];
+    const offscreenSpy = getSpyFor(offscreenCanvas);
+
+    expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+
+    // 20 forward playback ticks spanning the full 20,000-sample trajectory
+    for (let i = 1; i <= 20; i++) {
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={(i / 20) * sim.metrics.flightTime}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors={false}
+          showPeakMarker={false}
+          showIdealTrajectory={false}
+        />,
+      );
+    }
+
+    // Offscreen buffer should not have been cleared after initial setup
+    expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+    // Cumulative trail lineTo calls across offscreen + foreground transient tips are O(N)
+    const totalLineToCalls =
+      offscreenSpy.lineTo.mock.calls.length + dynamicSpy.lineTo.mock.calls.length;
+    expect(totalLineToCalls).toBeGreaterThanOrEqual(sim.samples.length - 1);
+    expect(totalLineToCalls).toBeLessThanOrEqual(sim.samples.length + 40);
+    // Each frame blitted the retained offscreen canvas onto foreground
+    expect(dynamicSpy.drawImage).toHaveBeenCalledTimes(21);
+
+    // Repeated frames at the same lastIdx should emit zero additional offscreen lineTo/stroke calls
+    const midIdx = 5000;
+    const tA = sim.samples[midIdx].t;
+    const tB = sim.samples[midIdx].t + (sim.samples[midIdx + 1].t - sim.samples[midIdx].t) * 0.25;
+    const tC = sim.samples[midIdx].t + (sim.samples[midIdx + 1].t - sim.samples[midIdx].t) * 0.75;
+
+    // Scrub backward to midIdx -> triggers rebuild once
+    rerender(
+      <ProjectileCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={tA}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        showVelocityVectors={false}
+        showPeakMarker={false}
+        showIdealTrajectory={false}
+      />,
+    );
+    expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(2);
+
+    const lineToBeforeHold = offscreenSpy.lineTo.mock.calls.length;
+    const strokeBeforeHold = offscreenSpy.stroke.mock.calls.length;
+    const drawImageBeforeHold = dynamicSpy.drawImage.mock.calls.length;
+
+    for (const t of [tB, tC]) {
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={t}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors={false}
+          showPeakMarker={false}
+          showIdealTrajectory={false}
+        />,
+      );
+    }
+
+    expect(offscreenSpy.lineTo.mock.calls.length - lineToBeforeHold).toBe(0);
+    expect(offscreenSpy.stroke.mock.calls.length - strokeBeforeHold).toBe(0);
+    expect(dynamicSpy.drawImage.mock.calls.length - drawImageBeforeHold).toBe(2);
+
+    // Unmount releases offscreen backing store memory
+    unmount();
+    expect(offscreenCanvas.width).toBe(0);
+    expect(offscreenCanvas.height).toBe(0);
+  });
+
+  it('bounds cumulative OscillatorCanvas phase-mode trail lineTo calls to O(N) over 20 forward frames on 20,000 samples and skips stroking when lastIdx is unchanged', () => {
+    const { getSpyFor, getOffscreenCanvases } = createPerCanvasContextMock();
+
+    const params = { mass: 1, stiffness: 16, damping: 0.4, x0: 1.5, v0: 0, duration: 20 };
+    const sim = simulateOscillator(params, {
+      dt: params.duration / 19_999,
+      maxSteps: 20_000,
+    });
+    expect(sim.samples.length).toBeGreaterThanOrEqual(20_000);
+
+    const { container, rerender, unmount } = render(
+      <OscillatorCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={0}
+        duration={params.duration}
+        mass={params.mass}
+        stiffness={params.stiffness}
+        damping={params.damping}
+        x0={params.x0}
+        v0={params.v0}
+        viewMode="phase"
+        theme="paper"
+        showVelocityVector={false}
+        showEnvelope={false}
+      />,
+    );
+
+    const domCanvases = container.querySelectorAll('canvas');
+    expect(domCanvases.length).toBe(2);
+    const dynamicCanvas = domCanvases[1];
+    const dynamicSpy = getSpyFor(dynamicCanvas);
+
+    const offscreenCanvases = getOffscreenCanvases(container);
+    expect(offscreenCanvases.length).toBe(1);
+    const offscreenCanvas = offscreenCanvases[0];
+    const offscreenSpy = getSpyFor(offscreenCanvas);
+
+    expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+
+    for (let i = 1; i <= 20; i++) {
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={(i / 20) * params.duration}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+    }
+
+    expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+    expect(offscreenSpy.lineTo.mock.calls.length).toBeGreaterThanOrEqual(sim.samples.length - 1);
+    expect(offscreenSpy.lineTo.mock.calls.length).toBeLessThanOrEqual(sim.samples.length + 40);
+    expect(dynamicSpy.drawImage).toHaveBeenCalledTimes(21);
+
+    // Scrub backward to midIdx -> rebuilds offscreen trail
+    const midIdx = 4000;
+    const tA = sim.samples[midIdx].t;
+    const tB = sim.samples[midIdx].t + (sim.samples[midIdx + 1].t - sim.samples[midIdx].t) * 0.3;
+    const tC = sim.samples[midIdx].t + (sim.samples[midIdx + 1].t - sim.samples[midIdx].t) * 0.7;
+
+    rerender(
+      <OscillatorCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={tA}
+        duration={params.duration}
+        mass={params.mass}
+        stiffness={params.stiffness}
+        damping={params.damping}
+        x0={params.x0}
+        v0={params.v0}
+        viewMode="phase"
+        theme="paper"
+        showVelocityVector={false}
+        showEnvelope={false}
+      />,
+    );
+    expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(2);
+
+    const lineToBeforeHold = offscreenSpy.lineTo.mock.calls.length;
+    const strokeBeforeHold = offscreenSpy.stroke.mock.calls.length;
+    const drawImageBeforeHold = dynamicSpy.drawImage.mock.calls.length;
+
+    for (const t of [tB, tC]) {
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+    }
+
+    expect(offscreenSpy.lineTo.mock.calls.length - lineToBeforeHold).toBe(0);
+    expect(offscreenSpy.stroke.mock.calls.length - strokeBeforeHold).toBe(0);
+    expect(dynamicSpy.drawImage.mock.calls.length - drawImageBeforeHold).toBe(2);
+
+    // Unmount releases offscreen backing store memory
+    unmount();
+    expect(offscreenCanvas.width).toBe(0);
+    expect(offscreenCanvas.height).toBe(0);
+  });
+
+  it('clears and rebuilds the offscreen trail with synchronized DPR dimensions on reset, theme, samples, viewMode, and resize changes', () => {
+    const { getSpyFor, getOffscreenCanvases } = createPerCanvasContextMock();
+    const resizeMock = installResizeObserverMock();
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const params = { mass: 1, stiffness: 16, damping: 0.4, x0: 1.5, v0: 0, duration: 10 };
+      const simA = simulateOscillator(params, { dt: 0.05, maxSteps: 300 });
+      const simB = simulateOscillator({ ...params, stiffness: 25 }, { dt: 0.05, maxSteps: 300 });
+
+      const { container, rerender } = render(
+        <OscillatorCanvas
+          samples={simA.samples}
+          metrics={simA.metrics}
+          currentTime={simA.samples[50].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+
+      const offscreenCanvas = getOffscreenCanvases(container)[0];
+      const offscreenSpy = getSpyFor(offscreenCanvas);
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+      expect(offscreenSpy.lineTo).toHaveBeenCalledTimes(50);
+
+      // Reset to t = 0 -> clears offscreen buffer
+      rerender(
+        <OscillatorCanvas
+          samples={simA.samples}
+          metrics={simA.metrics}
+          currentTime={0}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(2);
+
+      // Advance forward to index 40 -> incremental delta (no clearRect)
+      rerender(
+        <OscillatorCanvas
+          samples={simA.samples}
+          metrics={simA.metrics}
+          currentTime={simA.samples[40].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(2);
+
+      // Theme change -> invalidates and rebuilds 0..40
+      const lineToBeforeTheme = offscreenSpy.lineTo.mock.calls.length;
+      rerender(
+        <OscillatorCanvas
+          samples={simA.samples}
+          metrics={simA.metrics}
+          currentTime={simA.samples[40].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="chalkboard"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(3);
+      expect(offscreenSpy.lineTo.mock.calls.length - lineToBeforeTheme).toBe(40);
+
+      // Samples change -> invalidates and rebuilds 0..40
+      const lineToBeforeSamples = offscreenSpy.lineTo.mock.calls.length;
+      rerender(
+        <OscillatorCanvas
+          samples={simB.samples}
+          metrics={simB.metrics}
+          currentTime={simB.samples[40].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={25}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="chalkboard"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(4);
+      expect(offscreenSpy.lineTo.mock.calls.length - lineToBeforeSamples).toBe(40);
+
+      // Switch viewMode to time and back to phase -> rebuilds offscreen buffer
+      rerender(
+        <OscillatorCanvas
+          samples={simB.samples}
+          metrics={simB.metrics}
+          currentTime={simB.samples[40].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={25}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="time"
+          theme="chalkboard"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+      rerender(
+        <OscillatorCanvas
+          samples={simB.samples}
+          metrics={simB.metrics}
+          currentTime={simB.samples[40].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={25}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="chalkboard"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(5);
+
+      // Container resize -> clears, redraws, and synchronizes DPR=2 dimensions
+      resizeMock.trigger(880, 480);
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(6);
+      expect(offscreenCanvas.width).toBe(1760);
+      expect(offscreenCanvas.height).toBe(960);
+    } finally {
+      resizeMock.restore();
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
+  });
+
+  it('falls back gracefully to direct foreground stroking when offscreen 2D context is null', () => {
+    const domLineTo = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      // Return null for detached offscreen canvases (not connected to document)
+      if (!this.isConnected) {
+        return null;
+      }
+      const base: Record<string, unknown> = {
+        lineTo: domLineTo,
+        measureText: vi.fn(() => ({ width: 24 })),
+        createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      };
+      return new Proxy(base, {
+        get(target, prop: string) {
+          if (!(prop in target)) {
+            target[prop] = vi.fn();
+          }
+          return target[prop];
+        },
+      }) as unknown as CanvasRenderingContext2D;
+    });
+
+    const params = { v0: 25, angleDeg: 45, y0: 2, gravity: 9.81, dragCoeff: 0.02 };
+    const sim = simulateProjectile(params, { dt: 0.05, maxSteps: 100 });
+
+    expect(() =>
+      render(
+        <ProjectileCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sim.samples[20].t}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors={false}
+          showPeakMarker={false}
+          showIdealTrajectory={false}
+        />,
+      ),
+    ).not.toThrow();
+
+    // Fallback stroked the trail directly onto the connected foreground canvas
+    expect(domLineTo.mock.calls.length).toBeGreaterThanOrEqual(20);
   });
 });
