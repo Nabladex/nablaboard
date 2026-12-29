@@ -212,7 +212,8 @@ export function AccessibleCanvasSummary({
   throttleMs = DEFAULT_SUMMARY_THROTTLE_MS,
   flushKey,
 }: AccessibleCanvasSummaryProps) {
-  const [displayedSummary, setDisplayedSummary] = useState(summary);
+  const displayedSummaryRef = useRef(summary);
+  const [, setCommitTick] = useState(0);
   const latestSummaryRef = useRef(summary);
   latestSummaryRef.current = summary;
 
@@ -222,7 +223,7 @@ export function AccessibleCanvasSummary({
 
   const flushKeyChanged = !Object.is(flushKey, prevFlushKeyRef.current);
   const shouldFlushImmediately = !isPlaying || flushKeyChanged || throttleMs <= 0;
-  const renderedSummary = shouldFlushImmediately ? summary : displayedSummary;
+  const renderedSummary = shouldFlushImmediately ? summary : displayedSummaryRef.current;
 
   useEffect(() => {
     const didFlushKeyChange = !Object.is(flushKey, prevFlushKeyRef.current);
@@ -234,11 +235,11 @@ export function AccessibleCanvasSummary({
         timerRef.current = null;
       }
       lastCommitTimeRef.current = Date.now();
-      setDisplayedSummary(summary);
+      displayedSummaryRef.current = summary;
       return;
     }
 
-    if (summary === displayedSummary) {
+    if (summary === displayedSummaryRef.current) {
       return;
     }
 
@@ -251,7 +252,8 @@ export function AccessibleCanvasSummary({
         timerRef.current = null;
       }
       lastCommitTimeRef.current = now;
-      setDisplayedSummary(summary);
+      displayedSummaryRef.current = summary;
+      setCommitTick((tick) => tick + 1);
       return;
     }
 
@@ -260,10 +262,13 @@ export function AccessibleCanvasSummary({
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         lastCommitTimeRef.current = Date.now();
-        setDisplayedSummary(latestSummaryRef.current);
+        if (displayedSummaryRef.current !== latestSummaryRef.current) {
+          displayedSummaryRef.current = latestSummaryRef.current;
+          setCommitTick((tick) => tick + 1);
+        }
       }, remaining);
     }
-  }, [summary, isPlaying, throttleMs, flushKey, displayedSummary]);
+  }, [summary, isPlaying, throttleMs, flushKey]);
 
   useEffect(() => {
     return () => {
