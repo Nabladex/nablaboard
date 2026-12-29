@@ -162,7 +162,7 @@ export function WorksheetExportModal({
     <div
       ref={dialogRef}
       tabIndex={-1}
-      className="nb-print-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px] outline-none md:p-6"
+      className="nb-print-modal-backdrop fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/55 p-3 backdrop-blur-[2px] outline-none md:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="worksheet-modal-title"
@@ -173,7 +173,7 @@ export function WorksheetExportModal({
       }}
     >
       <div
-        className="nb-print-modal-shell nb-theme-transition flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border"
+        className="nb-print-modal-shell nb-theme-transition my-auto flex max-h-[92vh] max-h-[92dvh] w-full max-w-4xl flex-col overflow-y-auto overscroll-contain rounded-2xl border [@media(min-height:540px)]:overflow-hidden"
         style={{
           backgroundColor: 'var(--nb-surface)',
           borderColor: 'var(--nb-border)',
@@ -183,12 +183,12 @@ export function WorksheetExportModal({
       >
         {/* Modal Header */}
         <div
-          className="nb-no-print flex items-center justify-between gap-3 border-b px-4 py-3 md:px-5"
+          className="nb-no-print flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 md:px-5"
           style={{ borderColor: 'var(--nb-border)' }}
         >
           <div className="flex items-center gap-2.5">
             <span
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
               style={{
                 backgroundColor: 'var(--nb-accent-soft)',
                 color: 'var(--nb-accent)',
@@ -214,7 +214,7 @@ export function WorksheetExportModal({
             type="button"
             onClick={onClose}
             aria-label="Chiudi finestra esportazione"
-            className="nb-theme-transition inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border hover:opacity-80"
+            className="nb-theme-transition inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border hover:opacity-80"
             style={{
               backgroundColor: 'var(--nb-surface-muted)',
               borderColor: 'var(--nb-control-border)',
@@ -227,7 +227,7 @@ export function WorksheetExportModal({
 
         {/* Controls Bar */}
         <div
-          className="nb-no-print grid grid-cols-1 gap-3 border-b px-4 py-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end md:px-5"
+          className="nb-no-print grid shrink-0 grid-cols-1 gap-3 border-b px-4 py-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end md:px-5"
           style={{
             backgroundColor: 'var(--nb-surface-muted)',
             borderColor: 'var(--nb-border)',
@@ -315,7 +315,7 @@ export function WorksheetExportModal({
           tabIndex={0}
           role="region"
           aria-label="Anteprima scheda di lavoro"
-          className="flex-1 overflow-y-auto p-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--nb-accent)] md:p-6"
+          className="p-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--nb-accent)] md:p-6 [@media(min-height:540px)]:min-h-0 [@media(min-height:540px)]:flex-1 [@media(min-height:540px)]:overflow-y-auto"
           style={{ backgroundColor: 'var(--nb-bg)' }}
         >
           <article
@@ -501,7 +501,7 @@ export function WorksheetExportModal({
 
         {/* Action Buttons Footer */}
         <div
-          className="nb-no-print flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3 md:px-5"
+          className="nb-no-print flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-3 md:px-5"
           style={{
             backgroundColor: 'var(--nb-surface)',
             borderColor: 'var(--nb-border)',
