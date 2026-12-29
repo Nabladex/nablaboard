@@ -20,7 +20,7 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
 
   return (
     <header
-      className="nb-theme-transition flex h-14 shrink-0 items-center justify-between gap-3 border-b px-3 sm:px-4"
+      className="nb-theme-transition flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-3 py-2 sm:px-4"
       style={{
         backgroundColor: 'var(--nb-surface)',
         borderColor: 'var(--nb-border)',
@@ -34,7 +34,7 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
           aria-expanded={isSidebarOpen}
           aria-controls="nb-sidebar"
           aria-label={isSidebarOpen ? 'Chiudi barra laterale' : 'Apri barra laterale'}
-          className="nb-theme-transition inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="nb-theme-transition inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{
             borderColor: 'var(--nb-control-border)',
             backgroundColor: 'var(--nb-surface-muted)',
@@ -65,12 +65,12 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
             </svg>
           </div>
           <div className="min-w-0 leading-tight">
-            <div className="flex items-baseline gap-2">
-              <span className="truncate text-sm font-bold tracking-tight sm:text-base">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-sm font-bold tracking-tight sm:text-base">
                 {BRAND.name}
               </span>
               <span
-                className="hidden truncate text-xs md:inline"
+                className="hidden text-xs md:inline"
                 style={{ color: 'var(--nb-text-muted)' }}
               >
                 {BRAND.subtitle}
