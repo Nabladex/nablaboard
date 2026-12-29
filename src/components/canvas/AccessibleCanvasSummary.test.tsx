@@ -1,6 +1,31 @@
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const summaryBuilderCounts = {
+  projectile: 0,
+  oscillator: 0,
+};
+
+vi.mock('./AccessibleCanvasSummary', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./AccessibleCanvasSummary')>();
+  return {
+    ...actual,
+    buildProjectileCanvasSummary: (
+      ...args: Parameters<typeof actual.buildProjectileCanvasSummary>
+    ) => {
+      summaryBuilderCounts.projectile += 1;
+      return actual.buildProjectileCanvasSummary(...args);
+    },
+    buildOscillatorCanvasSummary: (
+      ...args: Parameters<typeof actual.buildOscillatorCanvasSummary>
+    ) => {
+      summaryBuilderCounts.oscillator += 1;
+      return actual.buildOscillatorCanvasSummary(...args);
+    },
+  };
+});
+
 import { CALCULUS_PRESETS, simulateCalculus } from '../../engine/calculus';
 import { simulateOscillator } from '../../engine/oscillator';
 import { simulateProjectile } from '../../engine/projectile';
@@ -64,6 +89,8 @@ function createRafHarness() {
 afterEach(() => {
   cleanup();
   useAppStore.setState({ isFullscreen: false });
+  summaryBuilderCounts.projectile = 0;
+  summaryBuilderCounts.oscillator = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -395,6 +422,243 @@ describe('AccessibleCanvasSummary throttling and flush behavior', () => {
     expect(commitCount).toBeLessThanOrEqual(60);
     expect(summaryEl).toHaveTextContent('FlushKey update 60');
   });
+
+  it('evaluates lazy getSummary once per throttleMs window during 60fps playback and flushes immediately on pause, paused seek, and flushKey change', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    let currentText = 'Frame 0';
+    const getSummary = vi.fn(() => currentText);
+
+    const { rerender, unmount } = render(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying={false}
+        flushKey="params-v1"
+      />,
+    );
+
+    const summaryEl = document.getElementById('lazy-summary')!;
+    expect(summaryEl).toHaveTextContent('Frame 0');
+    expect(getSummary).toHaveBeenCalledTimes(1);
+
+    // Seek while paused flushes immediately and keeps displayed state synced
+    currentText = 'Paused seek 0.50s';
+    rerender(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying={false}
+        flushKey="params-v1"
+      />,
+    );
+    expect(summaryEl).toHaveTextContent('Paused seek 0.50s');
+    expect(getSummary).toHaveBeenCalledTimes(2);
+
+    // Start 60fps playback: must NOT revert to 'Frame 0' and must NOT invoke getSummary per frame
+    getSummary.mockClear();
+    for (let frame = 1; frame <= 30; frame++) {
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      currentText = `Frame ${frame}`;
+      rerender(
+        <AccessibleCanvasSummary
+          id="lazy-summary"
+          getSummary={() => getSummary()}
+          isPlaying
+          flushKey="params-v1"
+        />,
+      );
+    }
+    expect(summaryEl).toHaveTextContent('Paused seek 0.50s');
+    expect(getSummary).toHaveBeenCalledTimes(0);
+
+    // Advance past the 1000ms throttle window -> timer fires once and evaluates latest summary
+    act(() => {
+      vi.advanceTimersByTime(520);
+    });
+    expect(summaryEl).toHaveTextContent('Frame 30');
+    expect(getSummary).toHaveBeenCalledTimes(1);
+
+    // Second consecutive throttle window at 60fps -> still only 1 call at 2000ms
+    getSummary.mockClear();
+    for (let frame = 31; frame <= 90; frame++) {
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      currentText = `Frame ${frame}`;
+      rerender(
+        <AccessibleCanvasSummary
+          id="lazy-summary"
+          getSummary={() => getSummary()}
+          isPlaying
+          flushKey="params-v1"
+        />,
+      );
+    }
+    expect(summaryEl).toHaveTextContent('Frame 30');
+    expect(getSummary).toHaveBeenCalledTimes(0);
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(summaryEl).toHaveTextContent('Frame 90');
+    expect(getSummary).toHaveBeenCalledTimes(1);
+
+    // Advance 100ms into next window, then pause -> immediate flush
+    getSummary.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    currentText = 'Frame 96';
+    rerender(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying
+        flushKey="params-v1"
+      />,
+    );
+    expect(summaryEl).toHaveTextContent('Frame 90');
+    expect(getSummary).toHaveBeenCalledTimes(0);
+
+    rerender(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying={false}
+        flushKey="params-v1"
+      />,
+    );
+    expect(summaryEl).toHaveTextContent('Frame 96');
+    expect(getSummary).toHaveBeenCalledTimes(1);
+
+    // Resume playback, then change flushKey -> immediate flush, and playback continues throttling
+    getSummary.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    currentText = 'Frame 99';
+    rerender(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying
+        flushKey="params-v1"
+      />,
+    );
+    expect(summaryEl).toHaveTextContent('Frame 96');
+    expect(getSummary).toHaveBeenCalledTimes(0);
+
+    currentText = 'Nuovi parametri';
+    rerender(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying
+        flushKey="params-v2"
+      />,
+    );
+    expect(summaryEl).toHaveTextContent('Nuovi parametri');
+    expect(getSummary).toHaveBeenCalledTimes(1);
+
+    // Continued playback after flushKey change still fires on the next 1000ms tick
+    getSummary.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    currentText = 'Post-flush frame';
+    rerender(
+      <AccessibleCanvasSummary
+        id="lazy-summary"
+        getSummary={() => getSummary()}
+        isPlaying
+        flushKey="params-v2"
+      />,
+    );
+    expect(summaryEl).toHaveTextContent('Nuovi parametri');
+    expect(getSummary).toHaveBeenCalledTimes(0);
+
+    act(() => {
+      vi.advanceTimersByTime(800);
+    });
+    expect(summaryEl).toHaveTextContent('Post-flush frame');
+    expect(getSummary).toHaveBeenCalledTimes(1);
+
+    unmount();
+    getSummary.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(getSummary).toHaveBeenCalledTimes(0);
+  });
+
+  it('React Profiler regression with lazy getSummary: 60 paused updates and 60 flushKey updates each produce at most 60 commits', () => {
+    let commitCount = 0;
+
+    const { rerender } = render(
+      <Profiler
+        id="lazy-summary-profiler"
+        onRender={() => {
+          commitCount += 1;
+        }}
+      >
+        <AccessibleCanvasSummary
+          id="lazy-profiler-summary"
+          getSummary={() => 'Initial'}
+          isPlaying={false}
+          flushKey="key-0"
+        />
+      </Profiler>,
+    );
+
+    const summaryEl = document.getElementById('lazy-profiler-summary')!;
+    expect(summaryEl).toHaveTextContent('Initial');
+
+    commitCount = 0;
+    for (let i = 1; i <= 60; i += 1) {
+      rerender(
+        <Profiler
+          id="lazy-summary-profiler"
+          onRender={() => {
+            commitCount += 1;
+          }}
+        >
+          <AccessibleCanvasSummary
+            id="lazy-profiler-summary"
+            getSummary={() => `Paused lazy ${i}`}
+            isPlaying={false}
+            flushKey="key-0"
+          />
+        </Profiler>,
+      );
+    }
+    expect(commitCount).toBeLessThanOrEqual(60);
+    expect(summaryEl).toHaveTextContent('Paused lazy 60');
+
+    commitCount = 0;
+    for (let i = 1; i <= 60; i += 1) {
+      rerender(
+        <Profiler
+          id="lazy-summary-profiler"
+          onRender={() => {
+            commitCount += 1;
+          }}
+        >
+          <AccessibleCanvasSummary
+            id="lazy-profiler-summary"
+            getSummary={() => `FlushKey lazy ${i}`}
+            isPlaying
+            flushKey={`key-${i}`}
+          />
+        </Profiler>,
+      );
+    }
+    expect(commitCount).toBeLessThanOrEqual(60);
+    expect(summaryEl).toHaveTextContent('FlushKey lazy 60');
+  });
 });
 
 describe('Canvas aria-describedby linkage and playback stage integration', () => {
@@ -653,6 +917,167 @@ describe('Canvas aria-describedby linkage and playback stage integration', () =>
       name: /Animazione massa-molla e grafico dello spostamento x\(t\)/i,
     });
     expect(getDescribedByElement(oscCanvas).textContent).toContain('Regime non smorzato');
+  });
+
+  it('calls buildProjectileCanvasSummary at most once per second during 60fps ProjectileCanvas playback and handles empty/out-of-range samples', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const params = { v0: 25, angleDeg: 45, y0: 0, gravity: 9.81, dragCoeff: 0 };
+    const sim = simulateProjectile(params);
+
+    summaryBuilderCounts.projectile = 0;
+    const { rerender } = render(
+      <ProjectileCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={0}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        isPlaying={false}
+      />,
+    );
+
+    const canvas = screen.getByRole('img', {
+      name: 'Grafico interattivo della traiettoria del moto parabolico',
+    });
+    const summaryEl = getDescribedByElement(canvas);
+    expect(summaryEl.textContent).toContain('tempo 0.00 s');
+    expect(summaryBuilderCounts.projectile).toBe(1);
+
+    // Simulate 60fps playback for 1 full second (60 frames at 16ms = 960ms, then +40ms = 1000ms)
+    summaryBuilderCounts.projectile = 0;
+    for (let frame = 1; frame <= 60; frame++) {
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={frame * 0.016}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          isPlaying
+        />,
+      );
+    }
+    expect(summaryBuilderCounts.projectile).toBe(0);
+    expect(summaryEl.textContent).toContain('tempo 0.00 s');
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(summaryBuilderCounts.projectile).toBe(1);
+    expect(summaryEl.textContent).toContain('tempo 0.96 s');
+
+    // Out-of-range currentTime (< t[0] and > t[last]) and empty samples while paused
+    rerender(
+      <ProjectileCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={-1}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        isPlaying={false}
+      />,
+    );
+    expect(summaryEl.textContent).toContain('tempo 0.00 s');
+
+    rerender(
+      <ProjectileCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={sim.metrics.flightTime + 5}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        isPlaying={false}
+      />,
+    );
+    const lastSample = sim.samples[sim.samples.length - 1];
+    expect(summaryEl.textContent).toContain(`tempo ${formatSummaryMetric(lastSample.t, 's')}`);
+
+    rerender(
+      <ProjectileCanvas
+        samples={[]}
+        metrics={sim.metrics}
+        currentTime={0}
+        y0={params.y0}
+        dragCoeff={params.dragCoeff}
+        theme="paper"
+        isPlaying={false}
+      />,
+    );
+    expect(summaryEl.textContent).not.toContain('Stato attuale:');
+  });
+
+  it('calls buildOscillatorCanvasSummary at most once per second during 60fps OscillatorCanvas playback', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const params = { mass: 1, stiffness: 16, damping: 0.4, x0: 1.5, v0: 0, duration: 10 };
+    const sim = simulateOscillator(params);
+
+    summaryBuilderCounts.oscillator = 0;
+    const { rerender } = render(
+      <OscillatorCanvas
+        samples={sim.samples}
+        metrics={sim.metrics}
+        currentTime={0}
+        duration={params.duration}
+        mass={params.mass}
+        stiffness={params.stiffness}
+        damping={params.damping}
+        x0={params.x0}
+        v0={params.v0}
+        viewMode="time"
+        theme="paper"
+        isPlaying={false}
+      />,
+    );
+
+    const canvas = screen.getByRole('img', {
+      name: /Animazione massa-molla e grafico dello spostamento x\(t\)/i,
+    });
+    const summaryEl = getDescribedByElement(canvas);
+    expect(summaryEl.textContent).toContain('tempo 0.00 s');
+    expect(summaryBuilderCounts.oscillator).toBe(1);
+
+    // 60 frames over 960ms -> 0 formatting calls during the throttle window
+    summaryBuilderCounts.oscillator = 0;
+    for (let frame = 1; frame <= 60; frame++) {
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={frame * 0.016}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="time"
+          theme="paper"
+          isPlaying
+        />,
+      );
+    }
+    expect(summaryBuilderCounts.oscillator).toBe(0);
+    expect(summaryEl.textContent).toContain('tempo 0.00 s');
+
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    expect(summaryBuilderCounts.oscillator).toBe(1);
+    expect(summaryEl.textContent).toContain('tempo 0.96 s');
   });
 });
 

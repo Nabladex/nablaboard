@@ -9,7 +9,9 @@ export interface AccessibleCanvasSummaryProps {
   /** Stable DOM id referenced by the foreground <canvas> aria-describedby attribute. */
   id: string;
   /** Natural Italian plain-text summary describing the plotted graph and computed metrics. */
-  summary: string;
+  summary?: string;
+  /** Optional lazy summary builder evaluated only when a DOM commit is needed. */
+  getSummary?: () => string;
   /** Whether a 60fps simulation animation is currently playing. */
   isPlaying?: boolean;
   /** Minimum interval in milliseconds between DOM text commits while playing. Defaults to 1000ms. */
@@ -208,14 +210,22 @@ export function buildCalculusCanvasSummary({
 export function AccessibleCanvasSummary({
   id,
   summary,
+  getSummary,
   isPlaying = false,
   throttleMs = DEFAULT_SUMMARY_THROTTLE_MS,
   flushKey,
 }: AccessibleCanvasSummaryProps) {
-  const displayedSummaryRef = useRef(summary);
+  const hasGetSummary = getSummary !== undefined;
+  const isInitializedRef = useRef(false);
+  const displayedSummaryRef = useRef('');
   const [, setCommitTick] = useState(0);
-  const latestSummaryRef = useRef(summary);
+
+  const latestSummaryRef = useRef<string | undefined>(summary);
   latestSummaryRef.current = summary;
+  const latestGetSummaryRef = useRef<(() => string) | undefined>(getSummary);
+  latestGetSummaryRef.current = getSummary;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
 
   const prevFlushKeyRef = useRef(flushKey);
   const lastCommitTimeRef = useRef<number>(Date.now());
@@ -223,23 +233,87 @@ export function AccessibleCanvasSummary({
 
   const flushKeyChanged = !Object.is(flushKey, prevFlushKeyRef.current);
   const shouldFlushImmediately = !isPlaying || flushKeyChanged || throttleMs <= 0;
-  const renderedSummary = shouldFlushImmediately ? summary : displayedSummaryRef.current;
+
+  let renderedSummary: string;
+  if (shouldFlushImmediately || !isInitializedRef.current) {
+    renderedSummary = hasGetSummary ? getSummary() : (summary ?? '');
+    displayedSummaryRef.current = renderedSummary;
+    isInitializedRef.current = true;
+    lastCommitTimeRef.current = Date.now();
+  } else {
+    renderedSummary = displayedSummaryRef.current;
+  }
+
+  // Keep per-frame values out of useEffect dependencies when using lazy getSummary
+  // so 60fps playback does not re-run this effect every animation frame.
+  const effectSummaryDep = hasGetSummary ? undefined : summary;
 
   useEffect(() => {
     const didFlushKeyChange = !Object.is(flushKey, prevFlushKeyRef.current);
     prevFlushKeyRef.current = flushKey;
 
-    if (!isPlaying || didFlushKeyChange || throttleMs <= 0) {
+    const clearPendingTimer = () => {
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+    };
+
+    const resolveLatestSummary = () =>
+      latestGetSummaryRef.current
+        ? latestGetSummaryRef.current()
+        : (latestSummaryRef.current ?? '');
+
+    if (!isPlaying || throttleMs <= 0) {
+      clearPendingTimer();
       lastCommitTimeRef.current = Date.now();
-      displayedSummaryRef.current = summary;
+      if (!hasGetSummary) {
+        displayedSummaryRef.current = summary ?? '';
+      }
       return;
     }
 
-    if (summary === displayedSummaryRef.current) {
+    if (hasGetSummary) {
+      clearPendingTimer();
+
+      const scheduleLazyTick = (delay: number) => {
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          if (!isPlayingRef.current) {
+            return;
+          }
+          lastCommitTimeRef.current = Date.now();
+          const nextSummary = resolveLatestSummary();
+          if (displayedSummaryRef.current !== nextSummary) {
+            displayedSummaryRef.current = nextSummary;
+            setCommitTick((tick) => tick + 1);
+          }
+          scheduleLazyTick(throttleMs);
+        }, delay);
+      };
+
+      if (didFlushKeyChange) {
+        lastCommitTimeRef.current = Date.now();
+        scheduleLazyTick(throttleMs);
+        return;
+      }
+
+      const elapsed = Date.now() - lastCommitTimeRef.current;
+      const initialDelay = elapsed >= throttleMs ? throttleMs : throttleMs - elapsed;
+      scheduleLazyTick(initialDelay);
+      return;
+    }
+
+    const currentSummary = summary ?? '';
+
+    if (didFlushKeyChange) {
+      clearPendingTimer();
+      lastCommitTimeRef.current = Date.now();
+      displayedSummaryRef.current = currentSummary;
+      return;
+    }
+
+    if (currentSummary === displayedSummaryRef.current) {
       return;
     }
 
@@ -247,12 +321,9 @@ export function AccessibleCanvasSummary({
     const elapsed = now - lastCommitTimeRef.current;
 
     if (elapsed >= throttleMs) {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      clearPendingTimer();
       lastCommitTimeRef.current = now;
-      displayedSummaryRef.current = summary;
+      displayedSummaryRef.current = currentSummary;
       setCommitTick((tick) => tick + 1);
       return;
     }
@@ -262,13 +333,14 @@ export function AccessibleCanvasSummary({
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         lastCommitTimeRef.current = Date.now();
-        if (displayedSummaryRef.current !== latestSummaryRef.current) {
-          displayedSummaryRef.current = latestSummaryRef.current;
+        const nextSummary = resolveLatestSummary();
+        if (displayedSummaryRef.current !== nextSummary) {
+          displayedSummaryRef.current = nextSummary;
           setCommitTick((tick) => tick + 1);
         }
       }, remaining);
     }
-  }, [summary, isPlaying, throttleMs, flushKey]);
+  }, [effectSummaryDep, hasGetSummary, isPlaying, throttleMs, flushKey]);
 
   useEffect(() => {
     return () => {
