@@ -41,6 +41,10 @@ vi.mock('../../components/common/WorksheetExportModal', async (importOriginal) =
   };
 });
 
+import {
+  MemoizedParameterSlider,
+  type ParameterSliderProps,
+} from '../../components/controls/ParameterSlider';
 import { ProjectileSimulation } from './ProjectileSimulation';
 
 afterEach(() => {
@@ -258,5 +262,39 @@ describe('ProjectileSimulation', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(exportBtn);
+  });
+
+  it('does not re-render sibling ParameterSliders across 60 v0 slider ticks', () => {
+    const sliderRendersById = new Map<string, number>();
+    const origSliderFn = (
+      MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown }
+    ).type;
+    vi.spyOn(
+      MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown },
+      'type',
+    ).mockImplementation((props: ParameterSliderProps) => {
+      sliderRendersById.set(
+        props.definition.id,
+        (sliderRendersById.get(props.definition.id) ?? 0) + 1,
+      );
+      return origSliderFn(props);
+    });
+
+    render(<ProjectileSimulation />);
+
+    const v0Slider = screen.getByRole('slider', { name: 'Velocità iniziale' });
+
+    // Reset counters after mount
+    sliderRendersById.clear();
+
+    for (let i = 1; i <= 60; i += 1) {
+      fireEvent.change(v0Slider, { target: { value: String(25 + i) } });
+    }
+
+    expect(sliderRendersById.get('v0') ?? 0).toBe(60);
+
+    for (const siblingKey of ['angleDeg', 'y0', 'gravity', 'dragCoeff']) {
+      expect(sliderRendersById.get(siblingKey) ?? 0).toBe(0);
+    }
   });
 });

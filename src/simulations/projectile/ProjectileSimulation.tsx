@@ -155,6 +155,17 @@ export function ProjectileSimulation() {
     setResetVersion((prev) => prev + 1);
   }, []);
 
+  const paramChangeHandlers = useMemo<Record<ProjectileParamKey, (value: number) => void>>(
+    () => ({
+      v0: (next) => handleParamChange('v0', next),
+      angleDeg: (next) => handleParamChange('angleDeg', next),
+      y0: (next) => handleParamChange('y0', next),
+      gravity: (next) => handleParamChange('gravity', next),
+      dragCoeff: (next) => handleParamChange('dragCoeff', next),
+    }),
+    [handleParamChange],
+  );
+
   const handleSelectPreset = useCallback((presetId: string) => {
     const preset = PROJECTILE_PRESETS.find((p) => p.id === presetId);
     if (!preset) {
@@ -434,7 +445,7 @@ export function ProjectileSimulation() {
                   key={def.id}
                   definition={def}
                   value={params[key]}
-                  onChange={(next) => handleParamChange(key, next)}
+                  onChange={paramChangeHandlers[key]}
                 />
               );
             })}

@@ -45,6 +45,10 @@ vi.mock('../../components/canvas/interpolateOscillatorSample', async (importOrig
 });
 
 import { OscillatorCanvas } from '../../components/canvas';
+import {
+  MemoizedParameterSlider,
+  type ParameterSliderProps,
+} from '../../components/controls/ParameterSlider';
 import { OSCILLATOR_PRESETS, simulateOscillator } from '../../engine/oscillator';
 import { OscillatorSimulation } from './OscillatorSimulation';
 
@@ -371,5 +375,39 @@ describe('OscillatorSimulation', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(exportBtn);
+  });
+
+  it('does not re-render sibling ParameterSliders across 60 stiffness slider ticks', () => {
+    const sliderRendersById = new Map<string, number>();
+    const origSliderFn = (
+      MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown }
+    ).type;
+    vi.spyOn(
+      MemoizedParameterSlider as unknown as { type: (props: ParameterSliderProps) => unknown },
+      'type',
+    ).mockImplementation((props: ParameterSliderProps) => {
+      sliderRendersById.set(
+        props.definition.id,
+        (sliderRendersById.get(props.definition.id) ?? 0) + 1,
+      );
+      return origSliderFn(props);
+    });
+
+    render(<OscillatorSimulation />);
+
+    const stiffnessSlider = screen.getByRole('slider', { name: 'Costante elastica' });
+
+    // Reset counters after mount
+    sliderRendersById.clear();
+
+    for (let i = 1; i <= 60; i += 1) {
+      fireEvent.change(stiffnessSlider, { target: { value: String(16 + i * 0.5) } });
+    }
+
+    expect(sliderRendersById.get('stiffness') ?? 0).toBe(60);
+
+    for (const siblingKey of ['mass', 'damping', 'x0', 'v0', 'duration']) {
+      expect(sliderRendersById.get(siblingKey) ?? 0).toBe(0);
+    }
   });
 });

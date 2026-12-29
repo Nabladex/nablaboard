@@ -157,6 +157,18 @@ export function OscillatorSimulation() {
     setResetVersion((prev) => prev + 1);
   }, []);
 
+  const paramChangeHandlers = useMemo<Record<OscillatorParamKey, (value: number) => void>>(
+    () => ({
+      mass: (next) => handleParamChange('mass', next),
+      stiffness: (next) => handleParamChange('stiffness', next),
+      damping: (next) => handleParamChange('damping', next),
+      x0: (next) => handleParamChange('x0', next),
+      v0: (next) => handleParamChange('v0', next),
+      duration: (next) => handleParamChange('duration', next),
+    }),
+    [handleParamChange],
+  );
+
   const handleSelectPreset = useCallback((presetId: string) => {
     const preset = OSCILLATOR_PRESETS.find((p) => p.id === presetId);
     if (!preset) {
@@ -515,7 +527,7 @@ export function OscillatorSimulation() {
                   key={def.id}
                   definition={def}
                   value={params[key]}
-                  onChange={(next) => handleParamChange(key, next)}
+                  onChange={paramChangeHandlers[key]}
                 />
               );
             })}
