@@ -40,37 +40,27 @@ export interface ProjectileCanvasProps {
 }
 
 /**
- * Linearly interpolates a precomputed simulation sample at time `t`.
- * Does not recompute any physics equations.
+ * Linearly interpolates a precomputed simulation sample at time `t` using a
+ * precomputed `lastIdx` from `findLastSampleIndexAtOrBefore(samples, time)`.
+ * Does not recompute any physics equations or repeat the binary search.
  */
-function interpolateSample(
+function interpolateSampleAt(
   samples: readonly ProjectileSample[],
   time: number,
+  lastIdx: number,
 ): ProjectileSample | null {
   if (samples.length === 0) {
     return null;
   }
-  if (samples.length === 1 || time <= samples[0].t) {
+  if (samples.length === 1 || lastIdx < 0 || time <= samples[0].t) {
     return samples[0];
   }
-  const last = samples[samples.length - 1];
-  if (time >= last.t) {
-    return last;
+  if (lastIdx >= samples.length - 1) {
+    return samples[samples.length - 1];
   }
 
-  let lo = 0;
-  let hi = samples.length - 1;
-  while (lo + 1 < hi) {
-    const mid = (lo + hi) >> 1;
-    if (samples[mid].t <= time) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-
-  const a = samples[lo];
-  const b = samples[hi];
+  const a = samples[lastIdx];
+  const b = samples[lastIdx + 1];
   const dt = b.t - a.t;
   const alpha = dt > 1e-12 ? (time - a.t) / dt : 0;
 
@@ -349,14 +339,13 @@ export function ProjectileCanvas({
 
   const peakSample = useMemo(() => findPeakSample(samples), [samples]);
   const maxSpeed = useMemo(() => computeMaxSpeed(samples), [samples]);
-  const currentSample = useMemo(
-    () => interpolateSample(samples, currentTime),
-    [samples, currentTime],
-  );
-  const summaryText = useMemo(
-    () => buildProjectileCanvasSummary({ metrics, dragCoeff, currentSample }),
-    [metrics, dragCoeff, currentSample],
-  );
+  const { currentSample, lastIdx } = useMemo(() => {
+    const idx = findLastSampleIndexAtOrBefore(samples, currentTime);
+    return {
+      lastIdx: idx,
+      currentSample: interpolateSampleAt(samples, currentTime, idx),
+    };
+  }, [samples, currentTime]);
   const summaryFlushKey = `${metrics.range}:${metrics.maxHeight}:${metrics.flightTime}:${metrics.impactSpeed}:${dragCoeff}:${y0}`;
 
   const projectedSamples = useMemo(
@@ -517,7 +506,6 @@ export function ProjectileCanvas({
 
     // Draw solid trajectory up to currentTime via retained offscreen trail buffer + transient tip
     if (samples.length > 1) {
-      const lastIdx = findLastSampleIndexAtOrBefore(samples, currentTime);
       trailBufferRef.current!.draw(ctx, {
         projectedBuffer: projectedSamples,
         lastIdx,
@@ -578,7 +566,7 @@ export function ProjectileCanvas({
     samples,
     projectedSamples,
     maxSpeed,
-    currentTime,
+    lastIdx,
     currentSample,
     showVelocityVectors,
   ]);
@@ -607,7 +595,7 @@ export function ProjectileCanvas({
       />
       <AccessibleCanvasSummary
         id={summaryId}
-        summary={summaryText}
+        getSummary={() => buildProjectileCanvasSummary({ metrics, dragCoeff, currentSample })}
         isPlaying={isPlaying}
         flushKey={summaryFlushKey}
       />

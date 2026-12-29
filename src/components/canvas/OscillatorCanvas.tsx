@@ -1008,10 +1008,6 @@ export function OscillatorCanvas({
       ? 'Animazione massa-molla e grafico dello spostamento x(t) dell’oscillatore armonico smorzato'
       : 'Animazione massa-molla e ritratto di fase v vs x dell’oscillatore armonico smorzato';
 
-  const summaryText = useMemo(
-    () => buildOscillatorCanvasSummary({ viewMode, metrics, currentSample }),
-    [viewMode, metrics, currentSample],
-  );
   const summaryFlushKey = `${viewMode}:${metrics.regime}:${metrics.naturalOmega}:${metrics.naturalPeriod}:${metrics.dampedPeriod ?? 'none'}:${metrics.initialEnergy}:${duration}`;
 
   return (
@@ -1038,7 +1034,7 @@ export function OscillatorCanvas({
       />
       <AccessibleCanvasSummary
         id={summaryId}
-        summary={summaryText}
+        getSummary={() => buildOscillatorCanvasSummary({ viewMode, metrics, currentSample })}
         isPlaying={isPlaying}
         flushKey={summaryFlushKey}
       />
