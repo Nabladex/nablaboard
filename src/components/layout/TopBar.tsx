@@ -85,10 +85,10 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
           type="button"
           onClick={toggleTheme}
           aria-pressed={isChalkboard}
-          title={
+          aria-label={
             isChalkboard
-              ? 'Passa al tema Carta Millimetrata'
-              : 'Passa al tema Lavagna'
+              ? 'Lavagna, passa al tema Carta Millimetrata'
+              : 'Carta Millimetrata, passa al tema Lavagna'
           }
           className="nb-theme-transition inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-3"
           style={{
@@ -99,19 +99,24 @@ export function TopBar({ menuButtonRef, fullscreenButtonRef }: TopBarProps) {
           }}
         >
           {isChalkboard ? (
-            <Presentation
-              className="h-3.5 w-3.5"
-              style={{ color: 'var(--nb-accent)' }}
-              aria-hidden="true"
-            />
+            <>
+              <Presentation
+                className="h-3.5 w-3.5"
+                style={{ color: 'var(--nb-accent)' }}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">Lavagna</span>
+            </>
           ) : (
-            <Grid3X3
-              className="h-3.5 w-3.5"
-              style={{ color: 'var(--nb-accent)' }}
-              aria-hidden="true"
-            />
+            <>
+              <Grid3X3
+                className="h-3.5 w-3.5"
+                style={{ color: 'var(--nb-accent)' }}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">Carta Millimetrata</span>
+            </>
           )}
-          <span className="sr-only sm:not-sr-only">Lavagna</span>
         </button>
 
         <button

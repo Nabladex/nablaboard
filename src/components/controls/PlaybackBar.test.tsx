@@ -73,9 +73,9 @@ describe('PlaybackBar speed radiogroup keyboard navigation', () => {
   });
 });
 
-describe('PlaybackBar Play/Pausa accessible name (WCAG 2.5.3)', () => {
-  it('exposes accessible name starting with "Play" when paused without overriding aria-label', () => {
-    render(
+describe('PlaybackBar accessible button labels (WCAG 2.2 SC 2.5.3)', () => {
+  it('prefixes Play/Pause aria-label with exact visible button text', () => {
+    const { rerender } = render(
       <PlaybackBar
         currentTime={0}
         duration={10}
@@ -88,17 +88,13 @@ describe('PlaybackBar Play/Pausa accessible name (WCAG 2.5.3)', () => {
       />,
     );
 
-    const playButton = screen.getByRole('button', { name: /^Play\b/ });
-    expect(playButton).not.toHaveAttribute('aria-label');
-    expect(playButton).toHaveAccessibleName('Play simulazione');
-    const icon = playButton.querySelector('svg');
-    expect(icon).toHaveAttribute('aria-hidden', 'true');
-  });
+    const playButton = screen.getByRole('button', { name: 'Play, avvia simulazione' });
+    expect(playButton.textContent?.trim()).toBe('Play');
+    expect(playButton.getAttribute('aria-label')?.startsWith('Play')).toBe(true);
 
-  it('exposes accessible name starting with "Pausa" when playing without overriding aria-label', () => {
-    render(
+    rerender(
       <PlaybackBar
-        currentTime={2}
+        currentTime={1}
         duration={10}
         isPlaying={true}
         playbackRate={1}
@@ -109,10 +105,8 @@ describe('PlaybackBar Play/Pausa accessible name (WCAG 2.5.3)', () => {
       />,
     );
 
-    const pauseButton = screen.getByRole('button', { name: /^Pausa\b/ });
-    expect(pauseButton).not.toHaveAttribute('aria-label');
-    expect(pauseButton).toHaveAccessibleName('Pausa simulazione');
-    const icon = pauseButton.querySelector('svg');
-    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    const pauseButton = screen.getByRole('button', { name: 'Pausa, metti in pausa' });
+    expect(pauseButton.textContent?.trim()).toBe('Pausa');
+    expect(pauseButton.getAttribute('aria-label')?.startsWith('Pausa')).toBe(true);
   });
 });

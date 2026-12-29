@@ -153,7 +153,7 @@ describe('ProjectileSimulation', () => {
     const raf = createRafHarness();
     render(<ProjectileSimulation />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     // First tick initializes the frame timestamp anchor
     raf.step(16);
 
@@ -175,16 +175,16 @@ describe('ProjectileSimulation', () => {
     const raf = createRafHarness();
     render(<ProjectileSimulation />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     raf.step(16);
     raf.step(200);
     expect(screen.getByTestId('playback-time').textContent).toContain('0.20s');
-    expect(screen.getByRole('button', { name: 'Pausa simulazione' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pausa, metti in pausa' })).toBeInTheDocument();
 
     // Changing a preset pauses and resets to 0.00s
     fireEvent.click(screen.getByRole('button', { name: /Sulla Luna/i }));
     expect(screen.getByTestId('playback-time').textContent).toContain('0.00s');
-    expect(screen.getByRole('button', { name: 'Play simulazione' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play, avvia simulazione' })).toBeInTheDocument();
 
     // Seek forward, then change a slider -> resets to 0.00s
     const scrubber = screen.getByRole('slider', { name: 'Tempo simulazione' });
@@ -216,7 +216,7 @@ describe('ProjectileSimulation', () => {
 
     // Reset to start and run N playback frames: exactly N rAF callbacks, 0 canvas cancels, N synchronous draws
     fireEvent.change(scrubber, { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     // First tick initializes the frame timestamp anchor
     raf.step(16);
 

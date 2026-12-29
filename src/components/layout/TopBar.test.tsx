@@ -4,51 +4,59 @@ import { useAppStore } from '../../store/useAppStore';
 import { AppShell } from './AppShell';
 import { TopBar } from './TopBar';
 
-beforeEach(() => {
-  useAppStore.setState({
-    theme: 'paper',
-    isFullscreen: false,
-    isSidebarOpen: false,
+describe('Theme toggle accessible names (WCAG 2.2 SC 2.5.3)', () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      theme: 'paper',
+      isFullscreen: false,
+      isSidebarOpen: true,
+    });
   });
-});
 
-afterEach(() => {
-  cleanup();
-});
+  afterEach(() => {
+    cleanup();
+  });
 
-describe('Theme toggle accessible name (WCAG 2.5.3)', () => {
-  it('uses consistent visible text "Lavagna" with aria-pressed and title in TopBar', () => {
+  it('prefixes TopBar theme toggle aria-label with exact visible button text', () => {
     render(<TopBar />);
 
-    const themeButton = screen.getByRole('button', { name: 'Lavagna' });
-    expect(themeButton).not.toHaveAttribute('aria-label');
-    expect(themeButton).toHaveAttribute('aria-pressed', 'false');
-    expect(themeButton).toHaveAttribute('title', 'Passa al tema Lavagna');
-    expect(themeButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    const graphPaperBtn = screen.getByRole('button', {
+      name: 'Carta Millimetrata, passa al tema Lavagna',
+    });
+    expect(graphPaperBtn.textContent?.trim()).toBe('Carta Millimetrata');
+    expect(graphPaperBtn.getAttribute('aria-label')?.startsWith('Carta Millimetrata')).toBe(
+      true,
+    );
 
-    fireEvent.click(themeButton);
+    fireEvent.click(graphPaperBtn);
 
-    expect(themeButton).toHaveAccessibleName('Lavagna');
-    expect(themeButton).toHaveAttribute('aria-pressed', 'true');
-    expect(themeButton).toHaveAttribute('title', 'Passa al tema Carta Millimetrata');
-    expect(themeButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    const chalkboardBtn = screen.getByRole('button', {
+      name: 'Lavagna, passa al tema Carta Millimetrata',
+    });
+    expect(chalkboardBtn.textContent?.trim()).toBe('Lavagna');
+    expect(chalkboardBtn.getAttribute('aria-label')?.startsWith('Lavagna')).toBe(true);
   });
 
-  it('uses consistent visible text "Lavagna" with aria-pressed and title in AppShell fullscreen toolbar', () => {
-    useAppStore.setState({ isFullscreen: true, theme: 'paper' });
+  it('prefixes AppShell fullscreen toolbar theme toggle aria-label with exact visible text', () => {
+    useAppStore.setState({
+      theme: 'paper',
+      isFullscreen: true,
+    });
+
     render(<AppShell />);
 
-    const themeButton = screen.getByRole('button', { name: 'Lavagna' });
-    expect(themeButton).not.toHaveAttribute('aria-label');
-    expect(themeButton).toHaveAttribute('aria-pressed', 'false');
-    expect(themeButton).toHaveAttribute('title', 'Passa al tema Lavagna');
-    expect(themeButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    const graphPaperBtn = screen.getByRole('button', {
+      name: 'Carta, passa al tema Lavagna',
+    });
+    expect(graphPaperBtn.textContent?.trim()).toBe('Carta');
+    expect(graphPaperBtn.getAttribute('aria-label')?.startsWith('Carta')).toBe(true);
 
-    fireEvent.click(themeButton);
+    fireEvent.click(graphPaperBtn);
 
-    expect(themeButton).toHaveAccessibleName('Lavagna');
-    expect(themeButton).toHaveAttribute('aria-pressed', 'true');
-    expect(themeButton).toHaveAttribute('title', 'Passa al tema Carta Millimetrata');
-    expect(themeButton.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    const chalkboardBtn = screen.getByRole('button', {
+      name: 'Lavagna, passa al tema Carta Millimetrata',
+    });
+    expect(chalkboardBtn.textContent?.trim()).toBe('Lavagna');
+    expect(chalkboardBtn.getAttribute('aria-label')?.startsWith('Lavagna')).toBe(true);
   });
 });

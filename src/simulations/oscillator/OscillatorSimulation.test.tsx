@@ -238,7 +238,7 @@ describe('OscillatorSimulation', () => {
     const raf = createRafHarness();
     render(<OscillatorSimulation />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     // First tick initializes the frame timestamp anchor
     raf.step(16);
 
@@ -260,15 +260,15 @@ describe('OscillatorSimulation', () => {
     const raf = createRafHarness();
     render(<OscillatorSimulation />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     raf.step(16);
     raf.step(200);
     expect(screen.getByTestId('playback-time').textContent).toContain('0.20s');
-    expect(screen.getByRole('button', { name: 'Pausa simulazione' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pausa, metti in pausa' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Smorzamento critico/i }));
     expect(screen.getByTestId('playback-time').textContent).toContain('0.00s');
-    expect(screen.getByRole('button', { name: 'Play simulazione' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play, avvia simulazione' })).toBeInTheDocument();
 
     const scrubber = screen.getByRole('slider', { name: 'Tempo simulazione' });
     fireEvent.change(scrubber, { target: { value: '2.0' } });
@@ -324,7 +324,7 @@ describe('OscillatorSimulation', () => {
 
     // Reset to start and run N playback frames: exactly N rAF callbacks, 0 canvas cancels, N synchronous draws
     fireEvent.change(scrubber, { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Play simulazione' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play, avvia simulazione' }));
     // First tick initializes the frame timestamp anchor
     raf.step(16);
 

@@ -66,6 +66,7 @@ export function PlaybackBar({
         <button
           type="button"
           onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pausa, metti in pausa' : 'Play, avvia simulazione'}
           className="nb-theme-transition inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold hover:opacity-90"
           style={{
             backgroundColor: 'var(--nb-accent)',
@@ -75,16 +76,12 @@ export function PlaybackBar({
           {isPlaying ? (
             <>
               <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                Pausa <span className="sr-only">simulazione</span>
-              </span>
+              <span>Pausa</span>
             </>
           ) : (
             <>
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                Play <span className="sr-only">simulazione</span>
-              </span>
+              <span>Play</span>
             </>
           )}
         </button>
