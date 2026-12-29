@@ -210,6 +210,7 @@ textarea:focus-visible,
     position: static !important;
     inset: auto !important;
     display: block !important;
+    overflow: visible !important;
     background: #ffffff !important;
     backdrop-filter: none !important;
     padding: 0 !important;

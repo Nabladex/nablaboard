@@ -472,4 +472,63 @@ describe('WorksheetExportModal', () => {
       rootEl.remove();
     }
   });
+
+  it('uses unified vertical scrolling on short viewports while preserving preview region focusability and backdrop click-to-close', () => {
+    const onClose = vi.fn();
+    const doc = buildProjectileWorksheet(PROJECTILE_PRESETS[0].params);
+
+    render(
+      <WorksheetExportModal
+        isOpen
+        onClose={onClose}
+        document={doc}
+      />,
+    );
+
+    const backdrop = screen.getByRole('dialog');
+    expect(backdrop).toHaveClass(
+      'nb-print-modal-backdrop',
+      'items-start',
+      'overflow-y-auto',
+      'overscroll-contain',
+    );
+    expect(backdrop).not.toHaveClass('items-center');
+
+    const shell = backdrop.querySelector('.nb-print-modal-shell');
+    expect(shell).not.toBeNull();
+    expect(shell).toHaveClass(
+      'my-auto',
+      'max-h-[92vh]',
+      'max-h-[92dvh]',
+      'overflow-y-auto',
+      'overscroll-contain',
+      '[@media(min-height:540px)]:overflow-hidden',
+    );
+    expect(shell).not.toHaveClass('overflow-hidden');
+
+    const chromeSections = shell!.querySelectorAll(':scope > .nb-no-print');
+    expect(chromeSections).toHaveLength(3);
+    for (const section of chromeSections) {
+      expect(section).toHaveClass('shrink-0');
+    }
+
+    const previewRegion = screen.getByRole('region', {
+      name: 'Anteprima scheda di lavoro',
+    });
+    expect(previewRegion).toHaveAttribute('tabindex', '0');
+    expect(previewRegion).toHaveClass(
+      '[@media(min-height:540px)]:flex-1',
+      '[@media(min-height:540px)]:min-h-0',
+      '[@media(min-height:540px)]:overflow-y-auto',
+    );
+    expect(previewRegion).not.toHaveClass('overflow-y-auto');
+
+    // Clicking inside the modal shell must not close the modal
+    fireEvent.click(shell!);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clicking the backdrop directly closes the modal
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
