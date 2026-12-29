@@ -686,7 +686,7 @@ function drawPhasePortraitStatic(
 function drawPhasePortraitDynamic(
   ctx: CanvasRenderingContext2D,
   width: number,
-  height: number,
+  plotHeight: number,
   dpr: number,
   topOffset: number,
   viewport: Viewport,
@@ -709,7 +709,7 @@ function drawPhasePortraitDynamic(
     projectedBuffer: projectedCurve,
     lastIdx,
     width,
-    height,
+    height: plotHeight,
     dpr,
     topOffset,
     strokeStyle: palette.accent,
@@ -975,7 +975,7 @@ export function OscillatorCanvas({
       drawPhasePortraitDynamic(
         ctx,
         size.width,
-        size.height,
+        plotHeight,
         dpr,
         stageHeight,
         plotViewport,

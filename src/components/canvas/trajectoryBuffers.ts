@@ -201,7 +201,6 @@ interface TrailInvalidationKey {
   width: number;
   height: number;
   dpr: number;
-  topOffset: number;
   strokeStyle: string;
   lineWidth: number;
 }
@@ -245,7 +244,6 @@ export class ProgressiveTrailBuffer {
     width: number,
     height: number,
     dpr: number,
-    topOffset: number,
     strokeStyle: string,
     lineWidth: number,
   ): boolean {
@@ -256,7 +254,6 @@ export class ProgressiveTrailBuffer {
       k.width === width &&
       k.height === height &&
       k.dpr === dpr &&
-      k.topOffset === topOffset &&
       k.strokeStyle === strokeStyle &&
       k.lineWidth === lineWidth
     );
@@ -336,7 +333,6 @@ export class ProgressiveTrailBuffer {
       width,
       height,
       dpr,
-      topOffset,
       strokeStyle,
       lineWidth,
     );
@@ -350,13 +346,12 @@ export class ProgressiveTrailBuffer {
         width,
         height,
         dpr,
-        topOffset,
         strokeStyle,
         lineWidth,
       };
       if (clampedLastIdx >= 1) {
         offCtx.save();
-        offCtx.setTransform(dpr, 0, 0, dpr, 0, topOffset * dpr);
+        offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         offCtx.strokeStyle = strokeStyle;
         offCtx.lineWidth = lineWidth;
         offCtx.lineJoin = 'round';
@@ -372,7 +367,7 @@ export class ProgressiveTrailBuffer {
       const startIdx = Math.max(0, this.prevLastIdx);
       if (clampedLastIdx > startIdx) {
         offCtx.save();
-        offCtx.setTransform(dpr, 0, 0, dpr, 0, topOffset * dpr);
+        offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         offCtx.strokeStyle = strokeStyle;
         offCtx.lineWidth = lineWidth;
         offCtx.lineJoin = 'round';
@@ -391,7 +386,7 @@ export class ProgressiveTrailBuffer {
       targetCtx.save();
       targetCtx.globalAlpha = 1;
       targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      targetCtx.drawImage(offCanvas, 0, 0, width, height);
+      targetCtx.drawImage(offCanvas, 0, topOffset, width, height);
       targetCtx.restore();
 
       // Draw transient interpolated tip segment on foreground canvas only

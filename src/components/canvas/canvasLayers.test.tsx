@@ -966,11 +966,11 @@ describe('Progressive offscreen trail buffer regression tests', () => {
       );
       expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(5);
 
-      // Container resize -> clears, redraws, and synchronizes DPR=2 dimensions
+      // Container resize -> clears, redraws, and synchronizes DPR=2 dimensions (plotHeight = 480 - 185 = 295)
       resizeMock.trigger(880, 480);
       expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(6);
       expect(offscreenCanvas.width).toBe(1760);
-      expect(offscreenCanvas.height).toBe(960);
+      expect(offscreenCanvas.height).toBe(590);
     } finally {
       resizeMock.restore();
       Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
@@ -1022,5 +1022,142 @@ describe('Progressive offscreen trail buffer regression tests', () => {
 
     // Fallback stroked the trail directly onto the connected foreground canvas
     expect(domLineTo.mock.calls.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('sizes OscillatorCanvas phase-mode offscreen buffer to plotHeight with zero offscreen vertical transform and blits at stageHeight offset', () => {
+    const { getSpyFor, getOffscreenCanvases } = createPerCanvasContextMock();
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const params = { mass: 1, stiffness: 16, damping: 0.4, x0: 1.5, v0: 0, duration: 10 };
+      const sim = simulateOscillator(params, { dt: 0.05, maxSteps: 300 });
+
+      const { container, rerender } = render(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sim.samples[20].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+
+      const dynamicCanvas = container.querySelectorAll('canvas')[1];
+      const dynamicSpy = getSpyFor(dynamicCanvas);
+      const offscreenCanvas = getOffscreenCanvases(container)[0];
+      const offscreenSpy = getSpyFor(offscreenCanvas);
+
+      // Default 760x420 layout: stageHeight = 168, plotHeight = 252 -> DPR=2 offscreen is 1520x504 (40% smaller than 1520x840)
+      expect(offscreenCanvas.width).toBe(1520);
+      expect(offscreenCanvas.height).toBe(504);
+      expect(offscreenCanvas.width * offscreenCanvas.height).toBe(1520 * 504);
+      expect(offscreenCanvas.width * offscreenCanvas.height).toBeLessThan(1520 * 840);
+
+      // Offscreen strokes use plot-local coordinates (zero vertical transform offset)
+      expect(offscreenSpy.setTransform.mock.calls.length).toBeGreaterThanOrEqual(2);
+      for (const call of offscreenSpy.setTransform.mock.calls) {
+        expect(call).toEqual([2, 0, 0, 2, 0, 0]);
+      }
+
+      // Foreground composites offscreen buffer at vertical offset stageHeight with plotHeight
+      expect(dynamicSpy.drawImage).toHaveBeenLastCalledWith(offscreenCanvas, 0, 168, 760, 252);
+
+      // Incremental forward step preserves zero offscreen vertical transform and offset blit without clearing
+      rerender(
+        <OscillatorCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sim.samples[40].t}
+          duration={params.duration}
+          mass={params.mass}
+          stiffness={params.stiffness}
+          damping={params.damping}
+          x0={params.x0}
+          v0={params.v0}
+          viewMode="phase"
+          theme="paper"
+          showVelocityVector={false}
+          showEnvelope={false}
+        />,
+      );
+
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+      for (const call of offscreenSpy.setTransform.mock.calls) {
+        expect(call).toEqual([2, 0, 0, 2, 0, 0]);
+      }
+      expect(dynamicSpy.drawImage).toHaveBeenLastCalledWith(offscreenCanvas, 0, 168, 760, 252);
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
+  });
+
+  it('preserves ProjectileCanvas full-height offscreen sizing, zero vertical transform, and (0, 0) drawImage blit parity', () => {
+    const { getSpyFor, getOffscreenCanvases } = createPerCanvasContextMock();
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const params = { v0: 25, angleDeg: 45, y0: 2, gravity: 9.81, dragCoeff: 0.02 };
+      const sim = simulateProjectile(params, { dt: 0.05, maxSteps: 100 });
+
+      const { container, rerender } = render(
+        <ProjectileCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sim.samples[20].t}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors={false}
+          showPeakMarker={false}
+          showIdealTrajectory={false}
+        />,
+      );
+
+      const dynamicCanvas = container.querySelectorAll('canvas')[1];
+      const dynamicSpy = getSpyFor(dynamicCanvas);
+      const offscreenCanvas = getOffscreenCanvases(container)[0];
+      const offscreenSpy = getSpyFor(offscreenCanvas);
+
+      // Default 720x400 ProjectileCanvas at DPR=2 with topOffset=0
+      expect(offscreenCanvas.width).toBe(1440);
+      expect(offscreenCanvas.height).toBe(800);
+      for (const call of offscreenSpy.setTransform.mock.calls) {
+        expect(call).toEqual([2, 0, 0, 2, 0, 0]);
+      }
+      expect(dynamicSpy.drawImage).toHaveBeenLastCalledWith(offscreenCanvas, 0, 0, 720, 400);
+
+      // Incremental forward step preserves full-canvas parity
+      rerender(
+        <ProjectileCanvas
+          samples={sim.samples}
+          metrics={sim.metrics}
+          currentTime={sim.samples[40].t}
+          y0={params.y0}
+          dragCoeff={params.dragCoeff}
+          theme="paper"
+          showVelocityVectors={false}
+          showPeakMarker={false}
+          showIdealTrajectory={false}
+        />,
+      );
+
+      expect(offscreenSpy.clearRect).toHaveBeenCalledTimes(1);
+      for (const call of offscreenSpy.setTransform.mock.calls) {
+        expect(call).toEqual([2, 0, 0, 2, 0, 0]);
+      }
+      expect(dynamicSpy.drawImage).toHaveBeenLastCalledWith(offscreenCanvas, 0, 0, 720, 400);
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
   });
 });
