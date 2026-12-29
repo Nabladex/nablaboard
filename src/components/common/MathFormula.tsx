@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { STATIC_MATHML_MAP } from 'virtual:static-mathml';
 import { getLoadedKatex, loadKatex, type KatexModule } from '../../utils/katexLoader';
+import { getStaticMathKey } from '../../utils/staticMathManifest';
 
 export interface MathFormulaProps {
   formula: string;
@@ -23,33 +25,15 @@ function MathFormulaInner({
   throttleMs = 0,
   isThrottled = false,
 }: MathFormulaProps) {
-  const [katexModule, setKatexModule] = useState<KatexModule | null>(() => getLoadedKatex());
+  const initialStaticMathml = STATIC_MATHML_MAP[getStaticMathKey(formula, display)] ?? null;
+  const [katexModule, setKatexModule] = useState<KatexModule | null>(() =>
+    initialStaticMathml !== null ? null : getLoadedKatex(),
+  );
   const [, setFlushTick] = useState(0);
 
   const renderedFormulaRef = useRef(formula);
   const lastRenderTimeRef = useRef<number>(-Infinity);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (katexModule) {
-      return;
-    }
-
-    let cancelled = false;
-    void loadKatex()
-      .then((loaded) => {
-        if (!cancelled) {
-          setKatexModule(loaded);
-        }
-      })
-      .catch(() => {
-        // Keep compact fallback if dynamic import fails
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [katexModule]);
 
   const shouldThrottle = throttleMs > 0 && isThrottled;
   let effectiveFormula = formula;
@@ -74,6 +58,30 @@ function MathFormulaInner({
       lastRenderTimeRef.current = Date.now();
     }
   }
+
+  const staticMathml = STATIC_MATHML_MAP[getStaticMathKey(effectiveFormula, display)] ?? null;
+  const resolvedKatex = staticMathml !== null ? null : (katexModule ?? getLoadedKatex());
+
+  useEffect(() => {
+    if (staticMathml !== null || resolvedKatex) {
+      return;
+    }
+
+    let cancelled = false;
+    void loadKatex()
+      .then((loaded) => {
+        if (!cancelled) {
+          setKatexModule(loaded);
+        }
+      })
+      .catch(() => {
+        // Keep compact fallback if dynamic import fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [staticMathml, resolvedKatex]);
 
   useEffect(() => {
     if (timerRef.current !== null) {
@@ -101,12 +109,16 @@ function MathFormulaInner({
   }, []);
 
   const result = useMemo<RenderResult | null>(() => {
-    if (!katexModule) {
+    if (staticMathml !== null) {
+      return { html: staticMathml, error: null };
+    }
+
+    if (!resolvedKatex) {
       return null;
     }
 
     try {
-      const html = katexModule.renderToString(effectiveFormula, {
+      const html = resolvedKatex.renderToString(effectiveFormula, {
         displayMode: display,
         throwOnError: true,
         strict: false,
@@ -116,7 +128,7 @@ function MathFormulaInner({
       const message = err instanceof Error ? err.message : 'Errore di rendering LaTeX';
       return { html: '', error: message };
     }
-  }, [katexModule, effectiveFormula, display]);
+  }, [staticMathml, resolvedKatex, effectiveFormula, display]);
 
   if (!result) {
     if (display) {
@@ -151,6 +163,24 @@ function MathFormulaInner({
         <span>{effectiveFormula}</span>
         <span style={{ color: 'var(--nb-accent-secondary)' }}>(errore LaTeX)</span>
       </FallbackTag>
+    );
+  }
+
+  if (staticMathml !== null) {
+    if (display) {
+      return (
+        <div
+          className={`nb-math-display my-[0.45em] overflow-x-auto overflow-y-hidden py-1 text-[1.08em] ${className}`}
+          dangerouslySetInnerHTML={{ __html: staticMathml }}
+        />
+      );
+    }
+
+    return (
+      <span
+        className={`nb-math-inline text-[1.08em] ${className}`}
+        dangerouslySetInnerHTML={{ __html: staticMathml }}
+      />
     );
   }
 

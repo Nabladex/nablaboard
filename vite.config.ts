@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { staticMathmlPlugin } from './src/utils/staticMathPlugin';
 
 const KATEX_CSS_RE = /\/katex\/dist\/katex(?:\.min)?\.css$/;
 const FONT_FACE_BLOCK_RE = /@font-face\s*\{[^}]*\}/g;
@@ -37,7 +38,7 @@ function katexWoff2SwapPlugin(): Plugin {
 
 export default defineConfig({
   base: process.env.VITE_BASE_PATH ?? '/',
-  plugins: [katexWoff2SwapPlugin(), react(), tailwindcss()],
+  plugins: [staticMathmlPlugin(), katexWoff2SwapPlugin(), react(), tailwindcss()],
   build: {
     rollupOptions: {
       output: {
