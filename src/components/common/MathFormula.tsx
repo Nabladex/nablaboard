@@ -121,20 +121,14 @@ function MathFormulaInner({
   if (!result) {
     if (display) {
       return (
-        <div
-          className={`nb-math-display font-serif italic ${className}`}
-          aria-label={effectiveFormula}
-        >
+        <div className={`nb-math-display font-serif italic ${className}`}>
           {effectiveFormula}
         </div>
       );
     }
 
     return (
-      <span
-        className={`nb-math-inline font-serif italic ${className}`}
-        aria-label={effectiveFormula}
-      >
+      <span className={`nb-math-inline font-serif italic ${className}`}>
         {effectiveFormula}
       </span>
     );

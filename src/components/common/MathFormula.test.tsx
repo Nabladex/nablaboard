@@ -45,6 +45,9 @@ describe('MathFormula & KaTeX', () => {
     const inlineFallback = inlineContainer.querySelector('span.nb-math-inline');
     expect(inlineFallback).not.toBeNull();
     expect(inlineFallback).toHaveTextContent('v_0');
+    expect(inlineFallback).not.toHaveAttribute('role');
+    expect(inlineFallback).not.toHaveAttribute('aria-label');
+    expect(inlineFallback).not.toHaveAttribute('aria-labelledby');
     expect(inlineContainer.querySelector('.katex')).toBeNull();
 
     const { container: displayContainer } = render(
@@ -52,6 +55,10 @@ describe('MathFormula & KaTeX', () => {
     );
     const displayFallback = displayContainer.querySelector('div.nb-math-display');
     expect(displayFallback).not.toBeNull();
+    expect(displayFallback).toHaveTextContent(PARABOLIC_LATEX);
+    expect(displayFallback).not.toHaveAttribute('role');
+    expect(displayFallback).not.toHaveAttribute('aria-label');
+    expect(displayFallback).not.toHaveAttribute('aria-labelledby');
     expect(displayContainer.querySelector('.katex-display')).toBeNull();
 
     await act(async () => {
@@ -61,6 +68,42 @@ describe('MathFormula & KaTeX', () => {
 
     expect(inlineContainer.querySelector('.katex')).not.toBeNull();
     expect(displayContainer.querySelector('.katex-display')).not.toBeNull();
+  });
+
+  it('keeps rendering accessible fallback text without prohibited ARIA attributes when loadKatex() rejects', async () => {
+    let rejectDeferred!: (reason?: unknown) => void;
+    const deferred = new Promise<katexLoader.KatexModule>((_, reject) => {
+      rejectDeferred = reject;
+    });
+
+    vi.spyOn(katexLoader, 'getLoadedKatex').mockReturnValue(null);
+    vi.spyOn(katexLoader, 'loadKatex').mockReturnValue(deferred);
+
+    const { container: inlineContainer } = render(<MathFormula formula="v_0" />);
+    const { container: displayContainer } = render(
+      <MathFormula display formula={PARABOLIC_LATEX} />,
+    );
+
+    await act(async () => {
+      rejectDeferred(new Error('Network error loading KaTeX'));
+      await deferred.catch(() => {});
+    });
+
+    const inlineFallback = inlineContainer.querySelector('span.nb-math-inline');
+    expect(inlineFallback).not.toBeNull();
+    expect(inlineFallback).toHaveTextContent('v_0');
+    expect(inlineFallback).not.toHaveAttribute('role');
+    expect(inlineFallback).not.toHaveAttribute('aria-label');
+    expect(inlineFallback).not.toHaveAttribute('aria-labelledby');
+    expect(inlineContainer.querySelector('.katex')).toBeNull();
+
+    const displayFallback = displayContainer.querySelector('div.nb-math-display');
+    expect(displayFallback).not.toBeNull();
+    expect(displayFallback).toHaveTextContent(PARABOLIC_LATEX);
+    expect(displayFallback).not.toHaveAttribute('role');
+    expect(displayFallback).not.toHaveAttribute('aria-label');
+    expect(displayFallback).not.toHaveAttribute('aria-labelledby');
+    expect(displayContainer.querySelector('.katex-display')).toBeNull();
   });
 
   it('renders display and inline formulas inside MathFormula component', async () => {
