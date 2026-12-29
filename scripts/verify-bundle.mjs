@@ -22,6 +22,9 @@
  *    and `katex-*.css` declares 20 `@font-face` rules with `font-display:swap`, zero
  *    `font-display:block` rules, zero `.woff`/`.ttf` references, and an inlined
  *    `KaTeX_Size3` WOFF2 data URI.
+ * 7. The build-time static MathML map is bundled into `index-*.js` with all 11
+ *    landing formulas pre-rendered as `<math>` with `<annotation encoding="application/x-tex">`
+ *    and minimal overhead (< 5 kB raw), while `katex` runtime/CSS remain lazy.
  */
 
 import fs from 'node:fs';
@@ -245,6 +248,41 @@ if (indexChunk) {
       errors.push(`Entry chunk ${indexChunk.name} statically imports lazy chunk ${imp}`);
     }
   }
+
+  const mathmlMatches =
+    indexChunk.content.match(
+      /<math xmlns=\\?"http:\/\/www\.w3\.org\/1998\/Math\/MathML\\?"[\s\S]*?<\/math>/g,
+    ) ?? [];
+  const expectedStaticMathCount = 11;
+  if (mathmlMatches.length !== expectedStaticMathCount) {
+    errors.push(
+      `Expected ${expectedStaticMathCount} pre-rendered static <math> formulas in ${indexChunk.name}, found ${mathmlMatches.length}`,
+    );
+  }
+
+  const annotationCount = mathmlMatches.filter((markup) =>
+    markup.includes('application/x-tex'),
+  ).length;
+  if (annotationCount !== expectedStaticMathCount) {
+    errors.push(
+      `Expected ${expectedStaticMathCount} pre-rendered <math> formulas with application/x-tex annotation in ${indexChunk.name}, found ${annotationCount}`,
+    );
+  }
+
+  const staticMathmlBytes = mathmlMatches.reduce(
+    (sum, markup) => sum + Buffer.byteLength(markup, 'utf8'),
+    0,
+  );
+  const maxStaticMathmlBytes = 5000;
+  if (staticMathmlBytes >= maxStaticMathmlBytes) {
+    errors.push(
+      `Pre-rendered static MathML payload in ${indexChunk.name} is ${(staticMathmlBytes / 1000).toFixed(2)} kB raw (must be < ${(maxStaticMathmlBytes / 1000).toFixed(2)} kB raw)`,
+    );
+  }
+
+  if (indexChunk.content.includes('KaTeX parse error:')) {
+    errors.push(`Entry chunk ${indexChunk.name} unexpectedly bundles KaTeX runtime parser`);
+  }
 }
 
 if (oscillatorChunk) {
@@ -363,6 +401,17 @@ if (indexChunk) {
   }
   console.log(
     `  Initial cold-load JS (${initialSet.size} chunks): ${(initialRaw / 1000).toFixed(2)} kB raw | ${(initialGzip / 1000).toFixed(2)} kB gzip`,
+  );
+  const staticMathMatches =
+    indexChunk.content.match(
+      /<math xmlns=\\?"http:\/\/www\.w3\.org\/1998\/Math\/MathML\\?"[\s\S]*?<\/math>/g,
+    ) ?? [];
+  const staticMathBytes = staticMathMatches.reduce(
+    (sum, markup) => sum + Buffer.byteLength(markup, 'utf8'),
+    0,
+  );
+  console.log(
+    `  Static landing MathML (${staticMathMatches.length} formulas): ${(staticMathBytes / 1000).toFixed(2)} kB raw`,
   );
 }
 
