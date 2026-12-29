@@ -18,6 +18,10 @@
  * 5. The `react-*.js` vendor chunk remains isolated: it must be emitted, may only
  *    statically import `rolldown-runtime-*.js` (or have no static imports), and no
  *    manual `lucide-*.js` chunk may be emitted in `dist/assets/`.
+ * 6. KaTeX emits only WOFF2 fonts (0 `KaTeX_*.woff`, 0 `KaTeX_*.ttf`, 19 `KaTeX_*.woff2`)
+ *    and `katex-*.css` declares 20 `@font-face` rules with `font-display:swap`, zero
+ *    `font-display:block` rules, zero `.woff`/`.ttf` references, and an inlined
+ *    `KaTeX_Size3` WOFF2 data URI.
  */
 
 import fs from 'node:fs';
@@ -78,15 +82,21 @@ const cssFiles = fs
   .filter((name) => name.endsWith('.css'))
   .sort();
 
-/** @type {Map<string, { rawBytes: number, gzipBytes: number }>} */
+/** @type {Map<string, { rawBytes: number, gzipBytes: number, content: string }>} */
 const cssAssets = new Map();
 for (const file of cssFiles) {
   const buf = fs.readFileSync(path.join(assetsDir, file));
   cssAssets.set(file, {
     rawBytes: buf.length,
     gzipBytes: zlib.gzipSync(buf).length,
+    content: buf.toString('utf8'),
   });
 }
+
+const allAssetFiles = fs.readdirSync(assetsDir).sort();
+const katexWoffFiles = allAssetFiles.filter((name) => /^KaTeX_.*\.woff$/.test(name));
+const katexTtfFiles = allAssetFiles.filter((name) => /^KaTeX_.*\.ttf$/.test(name));
+const katexWoff2Files = allAssetFiles.filter((name) => /^KaTeX_.*\.woff2$/.test(name));
 
 const katexCssFile = cssFiles.find((name) => name.startsWith('katex-')) ?? null;
 
@@ -109,6 +119,66 @@ for (const [label, chunk] of [
 
 if (!katexCssFile) {
   errors.push('Missing expected lazy stylesheet matching katex-*.css in dist/assets/');
+}
+
+if (katexWoffFiles.length !== 0) {
+  errors.push(
+    `Expected 0 KaTeX_*.woff files in dist/assets/, found ${katexWoffFiles.length} (${katexWoffFiles.slice(0, 3).join(', ')})`,
+  );
+}
+
+if (katexTtfFiles.length !== 0) {
+  errors.push(
+    `Expected 0 KaTeX_*.ttf files in dist/assets/, found ${katexTtfFiles.length} (${katexTtfFiles.slice(0, 3).join(', ')})`,
+  );
+}
+
+if (katexWoff2Files.length !== 19) {
+  errors.push(
+    `Expected 19 KaTeX_*.woff2 files in dist/assets/, found ${katexWoff2Files.length}`,
+  );
+}
+
+if (katexCssFile) {
+  const katexCss = cssAssets.get(katexCssFile).content;
+  const fontFaceBlocks = katexCss.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+
+  if (fontFaceBlocks.length !== 20) {
+    errors.push(
+      `Expected 20 @font-face rules in ${katexCssFile}, found ${fontFaceBlocks.length}`,
+    );
+  }
+
+  const swapCount = fontFaceBlocks.filter((block) =>
+    /font-display\s*:\s*swap\b/.test(block),
+  ).length;
+  if (swapCount !== 20) {
+    errors.push(
+      `Expected 20 @font-face rules with font-display:swap in ${katexCssFile}, found ${swapCount}`,
+    );
+  }
+
+  const blockCount = (katexCss.match(/font-display\s*:\s*block\b/g) ?? []).length;
+  if (blockCount !== 0) {
+    errors.push(
+      `Expected 0 font-display:block rules in ${katexCssFile}, found ${blockCount}`,
+    );
+  }
+
+  if (/\.woff(?!2)\b/i.test(katexCss) || /\.ttf\b/i.test(katexCss)) {
+    errors.push(
+      `${katexCssFile} must not reference legacy .woff or .ttf font files`,
+    );
+  }
+
+  const size3Block = fontFaceBlocks.find((block) =>
+    /font-family\s*:\s*["']?KaTeX_Size3["']?/.test(block),
+  );
+  if (!size3Block || !size3Block.includes('data:font/woff2;base64,')) {
+    errors.push(
+      `${katexCssFile} must inline KaTeX_Size3 as a WOFF2 base64 data URI`,
+    );
+  }
 }
 
 if (lucideChunk) {
@@ -311,6 +381,13 @@ if (indexHtml) {
   }
   console.log(
     `  Render-blocking CSS (${linkedCssFiles.length} files): ${(blockingCssRaw / 1000).toFixed(2)} kB raw | ${(blockingCssGzip / 1000).toFixed(2)} kB gzip`,
+  );
+}
+
+if (katexCssFile) {
+  const katexCssInfo = cssAssets.get(katexCssFile);
+  console.log(
+    `  KaTeX CSS (${katexCssFile}): ${(katexCssInfo.rawBytes / 1000).toFixed(2)} kB raw | ${(katexCssInfo.gzipBytes / 1000).toFixed(2)} kB gzip | fonts: ${katexWoff2Files.length} woff2, ${katexWoffFiles.length} woff, ${katexTtfFiles.length} ttf`,
   );
 }
 
