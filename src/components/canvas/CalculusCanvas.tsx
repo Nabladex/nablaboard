@@ -963,7 +963,7 @@ export function CalculusCanvas({
           isInteractive ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
         }`}
       />
-      <AccessibleCanvasSummary id={summaryId} summary={summaryText} />
+      <AccessibleCanvasSummary id={summaryId} summary={summaryText} isPlaying={isDragging} />
     </div>
   );
 }

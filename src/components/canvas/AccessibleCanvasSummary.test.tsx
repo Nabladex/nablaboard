@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CALCULUS_PRESETS, simulateCalculus } from '../../engine/calculus';
@@ -327,6 +328,73 @@ describe('AccessibleCanvasSummary throttling and flush behavior', () => {
       });
     }).not.toThrow();
   });
+
+  it('React Profiler regression: 60 paused updates and 60 flushKey updates each produce at most 60 commits', () => {
+    let commitCount = 0;
+
+    const { rerender } = render(
+      <Profiler
+        id="accessible-canvas-summary-profiler"
+        onRender={() => {
+          commitCount += 1;
+        }}
+      >
+        <AccessibleCanvasSummary
+          id="profiler-summary"
+          summary="Initial"
+          isPlaying={false}
+          flushKey="key-0"
+        />
+      </Profiler>,
+    );
+
+    const summaryEl = document.getElementById('profiler-summary')!;
+    expect(summaryEl).toHaveTextContent('Initial');
+
+    // 60 paused updates -> at most 60 commits (1 commit per update, down from 180)
+    commitCount = 0;
+    for (let i = 1; i <= 60; i += 1) {
+      rerender(
+        <Profiler
+          id="accessible-canvas-summary-profiler"
+          onRender={() => {
+            commitCount += 1;
+          }}
+        >
+          <AccessibleCanvasSummary
+            id="profiler-summary"
+            summary={`Paused update ${i}`}
+            isPlaying={false}
+            flushKey="key-0"
+          />
+        </Profiler>,
+      );
+    }
+    expect(commitCount).toBeLessThanOrEqual(60);
+    expect(summaryEl).toHaveTextContent('Paused update 60');
+
+    // 60 flushKey updates during playback -> at most 60 commits (1 commit per update, down from 120)
+    commitCount = 0;
+    for (let i = 1; i <= 60; i += 1) {
+      rerender(
+        <Profiler
+          id="accessible-canvas-summary-profiler"
+          onRender={() => {
+            commitCount += 1;
+          }}
+        >
+          <AccessibleCanvasSummary
+            id="profiler-summary"
+            summary={`FlushKey update ${i}`}
+            isPlaying
+            flushKey={`key-${i}`}
+          />
+        </Profiler>,
+      );
+    }
+    expect(commitCount).toBeLessThanOrEqual(60);
+    expect(summaryEl).toHaveTextContent('FlushKey update 60');
+  });
 });
 
 describe('Canvas aria-describedby linkage and playback stage integration', () => {
@@ -485,6 +553,53 @@ describe('Canvas aria-describedby linkage and playback stage integration', () =>
       />,
     );
     expect(summaryEl.textContent).toContain("derivata f'(x)");
+  });
+
+  it('throttles AccessibleCanvasSummary during active CalculusCanvas pointer drag and flushes immediately on pointer release', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const initialSim = simulateCalculus({ ...CALCULUS_PRESETS[0].params, xPoint: 0 });
+    const onChangeXPoint = vi.fn();
+
+    const { rerender } = render(
+      <CalculusCanvas
+        simulation={initialSim}
+        theme="paper"
+        showTangent
+        showRiemann
+        showDerivative={false}
+        onChangeXPoint={onChangeXPoint}
+      />,
+    );
+
+    const slider = screen.getByRole('slider', { name: 'Punto di tangenza x₀ sul grafico' });
+    const summaryEl = getDescribedByElement(slider);
+    expect(summaryEl.textContent).toContain('Punto x₀ = 0.00');
+
+    // Start dragging
+    fireEvent.pointerDown(slider, { pointerId: 1, clientX: 360, clientY: 200 });
+
+    // Rapid summary updates within the 1000ms throttle window should stay throttled
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    const midDragSim = simulateCalculus({ ...CALCULUS_PRESETS[0].params, xPoint: 1.5 });
+    rerender(
+      <CalculusCanvas
+        simulation={midDragSim}
+        theme="paper"
+        showTangent
+        showRiemann
+        showDerivative={false}
+        onChangeXPoint={onChangeXPoint}
+      />,
+    );
+    expect(summaryEl.textContent).toContain('Punto x₀ = 0.00');
+
+    // Releasing pointer sets isDragging=false and flushes the latest summary immediately
+    fireEvent.pointerUp(slider, { pointerId: 1, clientX: 420, clientY: 200 });
+    expect(summaryEl.textContent).toContain('Punto x₀ = 1.50');
   });
 
   it('supports standalone ProjectileCanvas and OscillatorCanvas callers without passing isPlaying', () => {
