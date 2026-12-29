@@ -553,28 +553,79 @@ export function CalculusCanvas({
           ctx.restore();
         }
       } else {
+        let hasPositive = false;
+        let hasNegative = false;
         for (const part of partitions) {
-          const leftRawPx = worldToCanvasX(viewport, part.xLeft);
-          const rightRawPx = worldToCanvasX(viewport, part.xRight);
-          const leftPx = Math.min(leftRawPx, rightRawPx);
-          const rectW = Math.abs(rightRawPx - leftRawPx);
-          const heightPx = worldToCanvasY(viewport, part.height);
-          const isPositive = part.height >= 0;
-          const rectTop = Math.min(zeroY, heightPx);
-          const rectH = Math.abs(zeroY - heightPx);
+          if (part.height >= 0) hasPositive = true;
+          if (part.height < 0) hasNegative = true;
+          if (hasPositive && hasNegative) break;
+        }
 
-          ctx.fillStyle = isPositive ? positiveFill : negativeFill;
-          ctx.strokeStyle = isPositive ? positiveStroke : negativeStroke;
+        if (hasPositive) {
+          ctx.beginPath();
+          for (const part of partitions) {
+            if (!(part.height >= 0)) continue;
+            const leftRawPx = worldToCanvasX(viewport, part.xLeft);
+            const rightRawPx = worldToCanvasX(viewport, part.xRight);
+            const leftPx = Math.min(leftRawPx, rightRawPx);
+            const rectW = Math.abs(rightRawPx - leftRawPx);
+            const heightPx = worldToCanvasY(viewport, part.height);
+            const rectTop = Math.min(zeroY, heightPx);
+            const rectH = Math.abs(zeroY - heightPx);
+            ctx.rect(leftPx, rectTop, rectW, rectH);
+          }
+          ctx.fillStyle = positiveFill;
+          ctx.fill();
+          ctx.strokeStyle = positiveStroke;
           ctx.lineWidth = 1;
-          ctx.fillRect(leftPx, rectTop, rectW, rectH);
-          ctx.strokeRect(leftPx, rectTop, rectW, rectH);
+          ctx.stroke();
+        }
 
-          // Small sample dot on the chosen evaluation point
-          if (partitions.length <= 28) {
-            const samplePx = worldToCanvasX(viewport, part.sampleX);
+        if (hasNegative) {
+          ctx.beginPath();
+          for (const part of partitions) {
+            if (!(part.height < 0)) continue;
+            const leftRawPx = worldToCanvasX(viewport, part.xLeft);
+            const rightRawPx = worldToCanvasX(viewport, part.xRight);
+            const leftPx = Math.min(leftRawPx, rightRawPx);
+            const rectW = Math.abs(rightRawPx - leftRawPx);
+            const heightPx = worldToCanvasY(viewport, part.height);
+            const rectTop = Math.min(zeroY, heightPx);
+            const rectH = Math.abs(zeroY - heightPx);
+            ctx.rect(leftPx, rectTop, rectW, rectH);
+          }
+          ctx.fillStyle = negativeFill;
+          ctx.fill();
+          ctx.strokeStyle = negativeStroke;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        // Small sample dots on the chosen evaluation points
+        if (partitions.length <= 28) {
+          if (hasPositive) {
             ctx.beginPath();
-            ctx.arc(samplePx, heightPx, 2.2, 0, Math.PI * 2);
-            ctx.fillStyle = isPositive ? palette.accent : palette.accentSecondary;
+            for (const part of partitions) {
+              if (!(part.height >= 0)) continue;
+              const samplePx = worldToCanvasX(viewport, part.sampleX);
+              const heightPx = worldToCanvasY(viewport, part.height);
+              ctx.moveTo(samplePx + 2.2, heightPx);
+              ctx.arc(samplePx, heightPx, 2.2, 0, Math.PI * 2);
+            }
+            ctx.fillStyle = palette.accent;
+            ctx.fill();
+          }
+
+          if (hasNegative) {
+            ctx.beginPath();
+            for (const part of partitions) {
+              if (!(part.height < 0)) continue;
+              const samplePx = worldToCanvasX(viewport, part.sampleX);
+              const heightPx = worldToCanvasY(viewport, part.height);
+              ctx.moveTo(samplePx + 2.2, heightPx);
+              ctx.arc(samplePx, heightPx, 2.2, 0, Math.PI * 2);
+            }
+            ctx.fillStyle = palette.accentSecondary;
             ctx.fill();
           }
         }

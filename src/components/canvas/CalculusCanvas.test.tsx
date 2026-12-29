@@ -229,9 +229,12 @@ interface TrackedCanvasContext {
   totalCalls: number;
   clearRect: ReturnType<typeof vi.fn>;
   fillRect: ReturnType<typeof vi.fn>;
+  strokeRect: ReturnType<typeof vi.fn>;
   fill: ReturnType<typeof vi.fn>;
   stroke: ReturnType<typeof vi.fn>;
   rect: ReturnType<typeof vi.fn>;
+  moveTo: ReturnType<typeof vi.fn>;
+  arc: ReturnType<typeof vi.fn>;
   clip: ReturnType<typeof vi.fn>;
   setTransform: ReturnType<typeof vi.fn>;
   resetCounts: () => void;
@@ -251,18 +254,24 @@ function createPerCanvasContextMock() {
       totalCalls: 0,
       clearRect: vi.fn(),
       fillRect: vi.fn(),
+      strokeRect: vi.fn(),
       fill: vi.fn(),
       stroke: vi.fn(),
       rect: vi.fn(),
+      moveTo: vi.fn(),
+      arc: vi.fn(),
       clip: vi.fn(),
       setTransform: vi.fn(),
       resetCounts() {
         tracked.totalCalls = 0;
         tracked.clearRect.mockClear();
         tracked.fillRect.mockClear();
+        tracked.strokeRect.mockClear();
         tracked.fill.mockClear();
         tracked.stroke.mockClear();
         tracked.rect.mockClear();
+        tracked.moveTo.mockClear();
+        tracked.arc.mockClear();
         tracked.clip.mockClear();
         tracked.setTransform.mockClear();
       },
@@ -278,9 +287,12 @@ function createPerCanvasContextMock() {
     const base: Record<string, unknown> = {
       clearRect: wrap(tracked.clearRect),
       fillRect: wrap(tracked.fillRect),
+      strokeRect: wrap(tracked.strokeRect),
       fill: wrap(tracked.fill),
       stroke: wrap(tracked.stroke),
       rect: wrap(tracked.rect),
+      moveTo: wrap(tracked.moveTo),
+      arc: wrap(tracked.arc),
       clip: wrap(tracked.clip),
       setTransform: wrap(tracked.setTransform),
       measureText: wrap(vi.fn(() => ({ width: 48 }))),
@@ -888,5 +900,194 @@ describe('CalculusCanvas trapezoid clip hoisting and path batching', () => {
     for (const callArgs of belowSpy.rect.mock.calls) {
       expect(callArgs[3]).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('CalculusCanvas rectangular Riemann path and sample-dot batching', () => {
+  const cubicPresetParams = CALCULUS_PRESETS.find((p) => p.id === 'cubic-extrema')!.params;
+  const rationalPresetParams = CALCULUS_PRESETS.find((p) => p.id === 'rational-arctan')!.params;
+  const rectangularMethods = ['left', 'right', 'midpoint'] as const;
+
+  const renderStaticCounts = (
+    simulation: CalculusSimulationResult,
+    theme: 'paper' | 'chalkboard' = 'paper',
+    showRiemann = true,
+  ) => {
+    const { getSpyFor } = createPerCanvasContextMock();
+    const view = render(
+      <CalculusCanvas
+        simulation={simulation}
+        theme={theme}
+        showRiemann={showRiemann}
+        showDerivative={false}
+        showTangent
+      />,
+    );
+    const [staticCanvas] = Array.from(view.container.querySelectorAll('canvas'));
+    const spy = getSpyFor(staticCanvas);
+    const counts = {
+      fillRect: spy.fillRect.mock.calls.length,
+      strokeRect: spy.strokeRect.mock.calls.length,
+      fill: spy.fill.mock.calls.length,
+      stroke: spy.stroke.mock.calls.length,
+      rect: spy.rect.mock.calls.length,
+      arc: spy.arc.mock.calls.length,
+      moveToCalls: spy.moveTo.mock.calls.slice(),
+      arcCalls: spy.arc.mock.calls.slice(),
+    };
+    view.unmount();
+    return counts;
+  };
+
+  it.each(rectangularMethods)(
+    'batches mixed-sign rectangles and sample dots in %s mode with constant draw calls from n=10 to n=100',
+    (method) => {
+      const sim10 = simulateCalculus({
+        ...cubicPresetParams,
+        riemannMethod: method,
+        riemannCount: 10,
+      });
+      const sim28 = simulateCalculus({
+        ...cubicPresetParams,
+        riemannMethod: method,
+        riemannCount: 28,
+      });
+      const sim29 = simulateCalculus({
+        ...cubicPresetParams,
+        riemannMethod: method,
+        riemannCount: 29,
+      });
+      const sim100 = simulateCalculus({
+        ...cubicPresetParams,
+        riemannMethod: method,
+        riemannCount: 100,
+      });
+
+      const baseline = renderStaticCounts(sim100, 'paper', false);
+      const counts10 = renderStaticCounts(sim10, 'paper', true);
+      const counts28 = renderStaticCounts(sim28, 'paper', true);
+      const counts29 = renderStaticCounts(sim29, 'paper', true);
+      const counts100 = renderStaticCounts(sim100, 'paper', true);
+
+      // Background fillRect (1) and plot frame strokeRect (1) only; 0 per-partition fillRect/strokeRect
+      for (const counts of [counts10, counts28, counts29, counts100]) {
+        expect(counts.fillRect).toBe(1);
+        expect(counts.strokeRect).toBe(baseline.strokeRect);
+        expect(counts.strokeRect).toBe(1);
+      }
+
+      // Stroke count is identical across n=10, 28, 29, 100 (2 rectangle strokes + 2 interval bound strokes)
+      expect(counts10.stroke).toBe(counts100.stroke);
+      expect(counts28.stroke).toBe(counts100.stroke);
+      expect(counts29.stroke).toBe(counts100.stroke);
+      expect(counts100.stroke - baseline.stroke).toBe(4);
+
+      // At n > 28 (no sample dots): at most 2 fill + 2 stroke = 4 rectangle draw calls
+      expect(counts100.fill - baseline.fill).toBe(2);
+      expect(counts29.fill).toBe(counts100.fill);
+      expect(counts100.arc).toBe(0);
+      expect(counts29.arc).toBe(0);
+
+      // At n <= 28 (batched sample dots): adds at most 2 dot fill calls (positive + negative)
+      expect(counts10.fill - counts100.fill).toBe(2);
+      expect(counts28.fill).toBe(counts10.fill);
+      expect(counts10.arc).toBe(10);
+      expect(counts28.arc).toBe(28);
+
+      // Every batched dot arc is preceded by moveTo(samplePx + 2.2, heightPx) to prevent connecting lines
+      for (const [samplePx, heightPx, radius] of counts10.arcCalls) {
+        expect(radius).toBe(2.2);
+        expect(counts10.moveToCalls).toContainEqual([
+          (samplePx as number) + 2.2,
+          heightPx as number,
+        ]);
+      }
+    },
+  );
+
+  it.each(rectangularMethods)(
+    'skips absent sign passes for all-positive and all-negative curves in %s mode from n=10 to n=100',
+    (method) => {
+      // All-positive curve: 2/(1+x^2) on [-1, 1]
+      const pos10 = simulateCalculus({
+        ...rationalPresetParams,
+        riemannMethod: method,
+        riemannCount: 10,
+      });
+      const pos100 = simulateCalculus({
+        ...rationalPresetParams,
+        riemannMethod: method,
+        riemannCount: 100,
+      });
+
+      const posBaseline = renderStaticCounts(pos100, 'paper', false);
+      const posCounts10 = renderStaticCounts(pos10, 'paper', true);
+      const posCounts100 = renderStaticCounts(pos100, 'paper', true);
+
+      expect(posCounts10.fillRect).toBe(1);
+      expect(posCounts100.fillRect).toBe(1);
+      expect(posCounts10.strokeRect).toBe(1);
+      expect(posCounts100.strokeRect).toBe(1);
+      // 1 rectangle stroke + 2 interval bound strokes
+      expect(posCounts10.stroke).toBe(posCounts100.stroke);
+      expect(posCounts100.stroke - posBaseline.stroke).toBe(3);
+      // 1 rectangle fill at n=100 (2 rectangle draw calls total), +1 batched dot fill at n=10
+      expect(posCounts100.fill - posBaseline.fill).toBe(1);
+      expect(posCounts10.fill - posCounts100.fill).toBe(1);
+
+      // All-negative curve: -2/(1+x^2) on [-1, 1]
+      const neg10 = simulateCalculus({
+        ...rationalPresetParams,
+        a: -2,
+        riemannMethod: method,
+        riemannCount: 10,
+      });
+      const neg100 = simulateCalculus({
+        ...rationalPresetParams,
+        a: -2,
+        riemannMethod: method,
+        riemannCount: 100,
+      });
+
+      const negBaseline = renderStaticCounts(neg100, 'chalkboard', false);
+      const negCounts10 = renderStaticCounts(neg10, 'chalkboard', true);
+      const negCounts100 = renderStaticCounts(neg100, 'chalkboard', true);
+
+      expect(negCounts10.fillRect).toBe(1);
+      expect(negCounts100.fillRect).toBe(1);
+      expect(negCounts10.strokeRect).toBe(1);
+      expect(negCounts100.strokeRect).toBe(1);
+      // 1 rectangle stroke + 2 interval bound strokes
+      expect(negCounts10.stroke).toBe(negCounts100.stroke);
+      expect(negCounts100.stroke - negBaseline.stroke).toBe(3);
+      // 1 rectangle fill at n=100 (2 rectangle draw calls total), +1 batched dot fill at n=10
+      expect(negCounts100.fill - negBaseline.fill).toBe(1);
+      expect(negCounts10.fill - negCounts100.fill).toBe(1);
+    },
+  );
+
+  it('classifies zero-height partitions in the positive group without issuing a negative pass', () => {
+    const baseSim = simulateCalculus({
+      ...rationalPresetParams,
+      riemannMethod: 'midpoint',
+      riemannCount: 6,
+    });
+    const zeroHeightSim: CalculusSimulationResult = {
+      ...baseSim,
+      integral: {
+        ...baseSim.integral,
+        partitions: baseSim.integral.partitions.map((part, index) =>
+          index === 0 ? { ...part, height: 0 } : part,
+        ),
+      },
+    };
+
+    const baseline = renderStaticCounts(zeroHeightSim, 'paper', false);
+    const counts = renderStaticCounts(zeroHeightSim, 'paper', true);
+
+    // Only positive pass runs: 1 rect fill + 1 batched dot fill, 1 rect stroke + 2 interval strokes
+    expect(counts.fill - baseline.fill).toBe(2);
+    expect(counts.stroke - baseline.stroke).toBe(3);
+    expect(counts.arc).toBe(6);
   });
 });
